@@ -4,3 +4,8 @@
 /server/philo-server
 *.exe
 *.test
+
+# AI
+.agents/
+.antigravitycli/
+skills-lock.json
