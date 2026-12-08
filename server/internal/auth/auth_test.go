@@ -12,11 +12,23 @@ func TestParseAndAuthenticate(t *testing.T) {
 	if err != nil || got.ActorID != "actor-a" || got.OwnerID != "owner-a" {
 		t.Fatalf("principal = %+v err=%v", got, err)
 	}
-	if _, err := authn.Authenticate("Bearer missing"); err == nil {
-		t.Fatal("missing token was accepted")
+	gotB, err := authn.Authenticate("bearer two")
+	if err != nil || gotB.ActorID != "actor-b" || gotB.OwnerID != "owner-b" {
+		t.Fatalf("principal = %+v err=%v", gotB, err)
 	}
-	if _, err := authn.Authenticate(""); err == nil {
-		t.Fatal("empty header was accepted")
+	for _, bad := range []string{
+		"",
+		"Bearer",
+		"Bearer ",
+		"Bearer missing",
+		"Bearer one extra",
+		"Bearer  one",
+		"Bearer one\ttwo",
+		"Basic one",
+	} {
+		if _, err := authn.Authenticate(bad); err == nil {
+			t.Fatalf("bad header %q was accepted", bad)
+		}
 	}
 }
 
@@ -30,8 +42,17 @@ func TestEmptyCredentialsAcceptNobody(t *testing.T) {
 	}
 }
 
-func TestMalformedCredentials(t *testing.T) {
-	if _, err := ParseCredentials("only-a-token"); err == nil {
-		t.Fatal("malformed credentials were accepted")
+func TestMalformedAndWhitespaceCredentialsRejected(t *testing.T) {
+	for _, bad := range []string{
+		"only-a-token",
+		"tok space|actor|owner",
+		"tok|actor space|owner",
+		"tok|actor|owner\ttab",
+		"|actor|owner",
+		" , ",
+	} {
+		if _, err := ParseCredentials(bad); err == nil {
+			t.Fatalf("malformed credentials %q were accepted", bad)
+		}
 	}
 }

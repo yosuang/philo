@@ -1,7 +1,3 @@
-// Package idempotency hashes the semantic payload for one accept.
-// The algorithm is the draft's version 1: SHA-256 of canonical JSON.
-// Object keys are sorted at every level. Array order is kept.
-// Whitespace and raw key order are not significant.
 package idempotency
 
 import (
@@ -13,11 +9,8 @@ import (
 	"sort"
 )
 
-// HashVersion is the semantic-hash version for this document.
-// It is not Makez's task-hash version.
 const HashVersion = 1
 
-// Hash returns the lowercase hex SHA-256 of the canonical JSON of v.
 func Hash(v any) (string, error) {
 	body, err := Canonical(v)
 	if err != nil {
@@ -27,7 +20,6 @@ func Hash(v any) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// Canonical encodes v with sorted object keys and no HTML escaping.
 func Canonical(v any) ([]byte, error) {
 	norm, err := normalize(v)
 	if err != nil {
@@ -42,7 +34,6 @@ func Canonical(v any) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
-// SubmitPayload is the version-1 submit document: content and options.
 func SubmitPayload(content string, options map[string]any) map[string]any {
 	if options == nil {
 		options = map[string]any{}
@@ -50,8 +41,6 @@ func SubmitPayload(content string, options map[string]any) map[string]any {
 	return map[string]any{"content": content, "options": options}
 }
 
-// ParseOptions decodes an options object. Omitted options are an empty object.
-// A non-object is rejected. Nested object keys are kept for the hash.
 func ParseOptions(raw json.RawMessage) (map[string]any, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return map[string]any{}, nil

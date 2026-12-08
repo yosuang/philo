@@ -1,4 +1,3 @@
-// Package hub fans WebSocket events out to clients that subscribed to a session.
 package hub
 
 import (
@@ -6,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,24 +13,13 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// SessionLookup reports whether a session id exists.
 type SessionLookup func(ctx context.Context, sessionID string) (bool, error)
 
-// SubscribeAcker can delay the subscribed ack. A nil acker acknowledges
-// immediately. Production does not install one.
-type SubscribeAcker interface {
-	// Delayed reports whether this subscribe must wait before the socket is
-	// marked subscribed. A true result does not acknowledge yet.
-	Delayed(sessionID string) bool
-	// Ready waits until the ack may be sent. False means do not subscribe.
-	Ready(ctx context.Context, sessionID string) bool
-}
-
-// Hub is the in-process event fanout. Persisted rows, not this hub, are the history.
 type Hub struct {
-	mu      sync.Mutex
-	clients map[*client]struct{}
-	acker   SubscribeAcker
+	mu             sync.Mutex
+	clients        map[*client]struct{}
+	allowedOrigins map[string]struct{}
+	upgrader       websocket.Upgrader
 }
 
 type client struct {
@@ -42,26 +31,35 @@ type client struct {
 	subscribed bool
 }
 
-// New returns an empty hub.
-func New() *Hub {
-	return &Hub{clients: map[*client]struct{}{}}
+func New(allowedOrigins []string) *Hub {
+	allowed := make(map[string]struct{}, len(allowedOrigins))
+	for _, origin := range allowedOrigins {
+		origin = strings.TrimSpace(origin)
+		if origin != "" {
+			allowed[origin] = struct{}{}
+		}
+	}
+	h := &Hub{
+		clients:        map[*client]struct{}{},
+		allowedOrigins: allowed,
+	}
+	h.upgrader = websocket.Upgrader{
+		CheckOrigin: h.checkOrigin,
+	}
+	return h
 }
 
-// SetAcker installs a fixture ack gate. Nil keeps the immediate ack.
-// Call it before serving. It is not a production control.
-func (h *Hub) SetAcker(acker SubscribeAcker) {
-	h.mu.Lock()
-	h.acker = acker
-	h.mu.Unlock()
+func (h *Hub) checkOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	_, ok := h.allowedOrigins[origin]
+	return ok
 }
 
-var upgrader = websocket.Upgrader{
-	CheckOrigin: func(*http.Request) bool { return true },
-}
-
-// Handle upgrades GET /v1/events and blocks until the socket closes.
 func (h *Hub) Handle(w http.ResponseWriter, r *http.Request, sessions SessionLookup) {
-	conn, err := upgrader.Upgrade(w, r, nil)
+	conn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("websocket upgrade: %v", err)
 		return
@@ -69,8 +67,6 @@ func (h *Hub) Handle(w http.ResponseWriter, r *http.Request, sessions SessionLoo
 	conn.SetReadLimit(1 << 20)
 	c := h.add(conn)
 	defer h.remove(c)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	for {
 		_, data, err := conn.ReadMessage()
@@ -97,7 +93,7 @@ func (h *Hub) Handle(w http.ResponseWriter, r *http.Request, sessions SessionLoo
 			h.enqueue(c, errorEvent("invalid_id", "sessionId must be a UUID"))
 			continue
 		}
-		lookupCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		lookupCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		ok, err := sessions(lookupCtx, in.SessionID)
 		cancel()
 		if err != nil {
@@ -108,41 +104,11 @@ func (h *Hub) Handle(w http.ResponseWriter, r *http.Request, sessions SessionLoo
 			h.enqueue(c, errorEvent("not_found", "session not found"))
 			continue
 		}
-		h.acknowledge(ctx, c, in.SessionID)
+		c.setSession(in.SessionID)
+		h.enqueue(c, map[string]string{"type": "subscribed", "sessionId": in.SessionID})
 	}
 }
 
-// acknowledge marks the socket subscribed and sends the ack.
-// A delayed acker does neither until Ready. Publishes before that are not
-// delivered on this socket.
-func (h *Hub) acknowledge(ctx context.Context, c *client, sessionID string) {
-	h.mu.Lock()
-	acker := h.acker
-	h.mu.Unlock()
-	send := func() {
-		if ctx.Err() != nil {
-			return
-		}
-		c.setSession(sessionID)
-		h.enqueue(c, map[string]string{"type": "subscribed", "sessionId": sessionID})
-		log.Printf("subscribe acknowledged session=%s", sessionID)
-	}
-	if acker == nil || !acker.Delayed(sessionID) {
-		send()
-		return
-	}
-	log.Printf("subscribe ack held session=%s", sessionID)
-	go func() {
-		if !acker.Ready(ctx, sessionID) {
-			log.Printf("subscribe ack dropped session=%s", sessionID)
-			return
-		}
-		send()
-	}()
-}
-
-// Publish sends one event to subscribers of sessionID.
-// A full buffer drops the event. The database remains the source of truth.
 func (h *Hub) Publish(sessionID string, payload any) {
 	body, err := json.Marshal(payload)
 	if err != nil {

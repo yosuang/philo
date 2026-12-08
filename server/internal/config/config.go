@@ -1,151 +1,237 @@
-// Package config reads the session server's environment.
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
-	"time"
+	"syscall"
 
 	"github.com/yosuang/philo/server/internal/auth"
+	"github.com/yosuang/philo/server/internal/vault"
 )
 
 const (
-	defaultAddr            = ":8080"
-	defaultProviderBaseURL = "https://api.openai.com/v1"
-	defaultChunkDelay      = 40 * time.Millisecond
-	// ExecutionFixtureDev is the isolated dev adapter. It also finishes its local task.
-	ExecutionFixtureDev = "dev"
-	// ExecutionFixtureWorker runs that same draft path, starts a fixture-worker
-	// process, and finishes the philo-server task only when that process exits.
-	// It is not Makez and it is not a model reply.
-	ExecutionFixtureWorker = "worker"
-	// TestMakezBinding is the only label that may call Makez.
-	// It is not a production owner-to-workspace identity.
-	TestMakezBinding = "test-binding"
+	DriverPostgres  = "postgres"
+	DriverSQLite    = "sqlite"
+	DefaultHTTPAddr = "127.0.0.1:8080"
 )
 
-// Config is the process configuration. Secrets come from the environment only.
 type Config struct {
-	DatabaseURL      string
-	HTTPAddr         string
-	Adapter          string
-	ExecutionFixture string
-	BusinessFixture  bool
-	Credentials      []auth.Credential
-	ProviderAPIKey   string
-	ProviderBaseURL  string
-	MakezURL         string
-	MakezAPIURL      string
-	MakezAPIToken    string
-	MakezWorkspaceID string
-	MakezBinding     string
-	DevChunkDelay    time.Duration
+	StoreDriver       string
+	DatabaseURL       string
+	DataDir           string
+	HTTPAddr          string
+	Credentials       []auth.Credential
+	VaultKey          []byte
+	EphemeralVaultKey bool
+	AllowedOrigins    []string
 }
 
-// FromEnv loads configuration. An unset adapter does not select dev.
-// PHILO_EXECUTION_FIXTURE=dev is the explicit isolated fixture.
-// Provider settings do not become an execution path.
 func FromEnv() (Config, error) {
 	creds, err := auth.ParseCredentials(os.Getenv("PHILO_AUTH_CREDENTIALS"))
 	if err != nil {
 		return Config{}, err
 	}
-	cfg := Config{
-		DatabaseURL:      strings.TrimSpace(os.Getenv("PHILO_DATABASE_URL")),
-		HTTPAddr:         getenv("PHILO_HTTP_ADDR", defaultAddr),
-		Adapter:          strings.TrimSpace(os.Getenv("PHILO_MODEL_ADAPTER")),
-		ExecutionFixture: strings.TrimSpace(os.Getenv("PHILO_EXECUTION_FIXTURE")),
-		BusinessFixture:  strings.TrimSpace(os.Getenv("PHILO_BUSINESS_FIXTURE")) == "fixture-business-source",
-		Credentials:      creds,
-		ProviderAPIKey:   strings.TrimSpace(os.Getenv("PHILO_PROVIDER_API_KEY")),
-		ProviderBaseURL:  getenv("PHILO_PROVIDER_BASE_URL", defaultProviderBaseURL),
-		MakezURL:         strings.TrimSpace(os.Getenv("PHILO_MAKEZ_URL")),
-		MakezAPIURL:      strings.TrimSpace(os.Getenv("PHILO_MAKEZ_API_URL")),
-		MakezAPIToken:    strings.TrimSpace(os.Getenv("PHILO_MAKEZ_API_TOKEN")),
-		MakezWorkspaceID: strings.TrimSpace(os.Getenv("PHILO_MAKEZ_WORKSPACE_ID")),
-		MakezBinding:     strings.TrimSpace(os.Getenv("PHILO_MAKEZ_BINDING")),
-		DevChunkDelay:    defaultChunkDelay,
-	}
-	if err := cfg.LiveMakez(); err != nil {
+
+	rawDB := strings.TrimSpace(os.Getenv("PHILO_DATABASE_URL"))
+	dataDir := strings.TrimSpace(os.Getenv("PHILO_DATA_DIR"))
+
+	driver, dbURL, err := resolveStore(rawDB, dataDir)
+	if err != nil {
 		return Config{}, err
 	}
-	if raw := strings.TrimSpace(os.Getenv("PHILO_DEV_CHUNK_DELAY")); raw != "" {
-		if d, err := time.ParseDuration(raw); err == nil && d >= 0 {
-			cfg.DevChunkDelay = d
-		}
+
+	vaultKey, ephemeral, err := resolveVaultKey(strings.TrimSpace(os.Getenv("PHILO_VAULT_KEY")), driver, dataDir, dbURL)
+	if err != nil {
+		return Config{}, err
 	}
-	return cfg, nil
+
+	httpAddr := strings.TrimSpace(os.Getenv("PHILO_HTTP_ADDR"))
+	if httpAddr == "" {
+		httpAddr = DefaultHTTPAddr
+	}
+
+	return Config{
+		StoreDriver:       driver,
+		DatabaseURL:       dbURL,
+		DataDir:           dataDir,
+		HTTPAddr:          httpAddr,
+		Credentials:       creds,
+		VaultKey:          vaultKey,
+		EphemeralVaultKey: ephemeral,
+		AllowedOrigins:    parseCSV(os.Getenv("PHILO_ALLOWED_ORIGINS")),
+	}, nil
 }
 
-// DevFixture reports whether this process opted into the isolated draft adapter.
-// dev finishes its local task after a short delay. worker starts a fixture process.
-func (c Config) DevFixture() bool {
-	return c.ExecutionFixture == ExecutionFixtureDev || c.ExecutionFixture == ExecutionFixtureWorker
-}
-
-// FinishesFixtureTask reports whether approve stores the dev fixture result
-// after a short delay. The worker fixture does not use that delay.
-func (c Config) FinishesFixtureTask() bool {
-	return c.ExecutionFixture == ExecutionFixtureDev
-}
-
-// WorkerFixture reports whether approve starts the labeled fixture-worker process.
-// Production does not. This is not a Makez run.
-func (c Config) WorkerFixture() bool {
-	return c.ExecutionFixture == ExecutionFixtureWorker
-}
-
-// HealthAdapter is the adapter field on GET /v1/health.
-// The production value is unavailable. dev and worker are explicit fixtures.
-func (c Config) HealthAdapter() string {
-	switch c.ExecutionFixture {
-	case ExecutionFixtureDev:
-		return "dev"
-	case ExecutionFixtureWorker:
-		return ExecutionFixtureWorker
+func resolveStore(rawDB, dataDir string) (string, string, error) {
+	switch {
+	case strings.HasPrefix(rawDB, "postgres://") || strings.HasPrefix(rawDB, "postgresql://"):
+		return DriverPostgres, rawDB, nil
+	case strings.HasPrefix(rawDB, "sqlite://") || strings.HasPrefix(rawDB, "file:"):
+		return DriverSQLite, rawDB, nil
+	case rawDB != "":
+		return "", "", errors.New("PHILO_DATABASE_URL must start with postgres://, postgresql://, sqlite://, or file:")
+	case dataDir != "":
+		return DriverSQLite, filepath.Join(dataDir, "philo.db"), nil
 	default:
-		return "unavailable"
+		return "", "", errors.New("PHILO_DATABASE_URL or PHILO_DATA_DIR is required")
 	}
 }
 
-// LiveMakez rejects a partial client and any binding other than the test label.
-// An empty client is disabled. Production owner-to-workspace binding is not configured.
-func (c Config) LiveMakez() error {
-	n := 0
-	if c.MakezAPIURL != "" {
-		n++
+func resolveVaultKey(rawHex, driver, dataDir, dbURL string) ([]byte, bool, error) {
+	if rawHex != "" {
+		if len(rawHex) != vault.KeySize*2 {
+			return nil, false, errors.New("PHILO_VAULT_KEY must be 64 hex characters (32 bytes)")
+		}
+		decoded, err := hex.DecodeString(rawHex)
+		if err != nil || len(decoded) != vault.KeySize {
+			return nil, false, errors.New("PHILO_VAULT_KEY must be valid 64-character hex")
+		}
+		return decoded, false, nil
 	}
-	if c.MakezAPIToken != "" {
-		n++
+
+	if driver == DriverPostgres {
+		return nil, false, errors.New("PHILO_VAULT_KEY is required when StoreDriver is postgres")
 	}
-	if c.MakezWorkspaceID != "" {
-		n++
+
+	if dataDir != "" {
+		key, err := loadOrCreateVaultKeyFile(dataDir)
+		if err != nil {
+			return nil, false, err
+		}
+		return key, false, nil
 	}
-	if c.MakezBinding != "" {
-		n++
+
+	if isInMemorySQLite(dbURL) {
+		key := make([]byte, vault.KeySize)
+		if _, err := io.ReadFull(rand.Reader, key); err != nil {
+			return nil, false, err
+		}
+		return key, true, nil
 	}
-	if n == 0 {
-		return nil
+
+	return nil, false, errors.New("PHILO_VAULT_KEY or PHILO_DATA_DIR is required for persistent sqlite")
+}
+
+func isInMemorySQLite(dsn string) bool {
+	trimmed := strings.TrimPrefix(dsn, "sqlite://")
+	if trimmed == ":memory:" || strings.HasPrefix(trimmed, "file::memory:") {
+		return true
 	}
-	if c.MakezBinding != TestMakezBinding {
-		return errors.New("PHILO_MAKEZ_BINDING must be test-binding; a production owner-to-workspace binding is not configured")
+	return strings.Contains(trimmed, "mode=memory")
+}
+
+func loadOrCreateVaultKeyFile(dataDir string) ([]byte, error) {
+	if err := ensureSecureDir(dataDir); err != nil {
+		return nil, err
 	}
-	if c.MakezAPIURL == "" || c.MakezAPIToken == "" || c.MakezWorkspaceID == "" {
-		return errors.New("a test Makez binding needs PHILO_MAKEZ_API_URL, PHILO_MAKEZ_API_TOKEN, and PHILO_MAKEZ_WORKSPACE_ID")
+	keyPath := filepath.Join(dataDir, "vault.key")
+	if key, err := readVaultKeyFile(keyPath); err == nil {
+		return key, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+
+	key := make([]byte, vault.KeySize)
+	if _, err := io.ReadFull(rand.Reader, key); err != nil {
+		return nil, err
+	}
+	var suffix [8]byte
+	if _, err := io.ReadFull(rand.Reader, suffix[:]); err != nil {
+		return nil, err
+	}
+	tmpPath := filepath.Join(dataDir, ".vault.key.tmp."+hex.EncodeToString(suffix[:]))
+	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	_, writeErr := f.Write(key)
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	if writeErr != nil || syncErr != nil || closeErr != nil {
+		_ = os.Remove(tmpPath)
+		return nil, errors.Join(writeErr, syncErr, closeErr)
+	}
+
+	linkErr := os.Link(tmpPath, keyPath)
+	_ = os.Remove(tmpPath)
+	if linkErr != nil {
+		if errors.Is(linkErr, os.ErrExist) {
+			return readVaultKeyFile(keyPath)
+		}
+		return nil, linkErr
+	}
+	return key, nil
+}
+
+func ensureSecureDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
+			return mkErr
+		}
+		info, err = os.Lstat(dir)
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("data dir %q must be a real directory, not a symlink", dir)
 	}
 	return nil
 }
 
-// MakezTestBinding reports whether this process may call Makez under the test label.
-func (c Config) MakezTestBinding() bool {
-	return c.LiveMakez() == nil && c.MakezBinding == TestMakezBinding
+func readVaultKeyFile(keyPath string) ([]byte, error) {
+	info, err := os.Lstat(keyPath)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, errors.New("vault.key must be a regular file, not a symlink")
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return nil, errors.New("vault.key permissions must be 0600")
+	}
+	f, err := os.OpenFile(keyPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	fInfo, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fInfo.Mode().IsRegular() || fInfo.Mode().Perm()&0o077 != 0 {
+		return nil, errors.New("vault.key failed regular file or 0600 permission check")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, vault.KeySize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) != vault.KeySize {
+		return nil, fmt.Errorf("vault.key must contain %d bytes, got %d", vault.KeySize, len(data))
+	}
+	return data, nil
 }
 
-func getenv(key, fallback string) string {
-	v := strings.TrimSpace(os.Getenv(key))
-	if v == "" {
-		return fallback
+func parseCSV(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
 	}
-	return v
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

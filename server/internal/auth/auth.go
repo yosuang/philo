@@ -1,63 +1,77 @@
-// Package auth is the process-local actor boundary.
-// A bearer token is mapped to an actor and an owner by server configuration.
-// The owner id is not a Makez workspace id, and a client field is not a credential.
 package auth
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"strings"
+
+	"github.com/yosuang/philo/server/internal/domain"
 )
 
-// ErrUnauthenticated means the request has no credential this process accepts.
 var ErrUnauthenticated = errors.New("authentication required")
 
-// Principal is the authenticated actor and the owner that actor may act for.
-// The actor is an audit record. It is not part of the idempotency scope.
 type Principal struct {
-	ActorID string
-	OwnerID string
+	ActorID domain.ActorID
+	OwnerID domain.OwnerID
 }
 
-// Credential is one server-configured bearer token.
 type Credential struct {
 	Token   string
-	ActorID string
-	OwnerID string
+	ActorID domain.ActorID
+	OwnerID domain.OwnerID
 }
 
-// Authenticator checks Authorization headers against the configured credentials.
+type storedCredential struct {
+	tokenHash [sha256.Size]byte
+	principal Principal
+}
+
 type Authenticator struct {
-	byToken map[string]Principal
+	entries []storedCredential
 }
 
-// New builds an authenticator. An empty list accepts nobody.
 func New(creds []Credential) Authenticator {
-	byToken := make(map[string]Principal, len(creds))
+	entries := make([]storedCredential, 0, len(creds))
+	indexByToken := make(map[string]int, len(creds))
 	for _, cred := range creds {
-		if cred.Token == "" || cred.ActorID == "" || cred.OwnerID == "" {
+		if !validTokenField(cred.Token) || !validTokenField(string(cred.ActorID)) || !validTokenField(string(cred.OwnerID)) {
 			continue
 		}
-		byToken[cred.Token] = Principal{ActorID: cred.ActorID, OwnerID: cred.OwnerID}
+		entry := storedCredential{
+			tokenHash: sha256.Sum256([]byte(cred.Token)),
+			principal: Principal{ActorID: cred.ActorID, OwnerID: cred.OwnerID},
+		}
+		if idx, exists := indexByToken[cred.Token]; exists {
+			entries[idx] = entry
+			continue
+		}
+		indexByToken[cred.Token] = len(entries)
+		entries = append(entries, entry)
 	}
-	return Authenticator{byToken: byToken}
+	return Authenticator{entries: entries}
 }
 
-// Authenticate reads a Bearer token. The owner is the server binding of that
-// token, never a value taken from the request body.
 func (a Authenticator) Authenticate(header string) (Principal, error) {
 	token, ok := bearerToken(header)
-	if !ok {
+	if !ok || len(a.entries) == 0 {
 		return Principal{}, ErrUnauthenticated
 	}
-	principal, ok := a.byToken[token]
-	if !ok {
+	candidate := sha256.Sum256([]byte(token))
+	var matched Principal
+	found := 0
+	for _, entry := range a.entries {
+		if subtle.ConstantTimeCompare(candidate[:], entry.tokenHash[:]) == 1 {
+			matched = entry.principal
+			found = 1
+		}
+	}
+	if found == 0 {
 		return Principal{}, ErrUnauthenticated
 	}
-	return principal, nil
+	return matched, nil
 }
 
-// ParseCredentials reads token|actor|owner entries separated by commas.
-// An empty string configures no credentials. This is not a user directory.
 func ParseCredentials(raw string) ([]Credential, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -71,25 +85,34 @@ func ParseCredentials(raw string) ([]Credential, error) {
 			continue
 		}
 		fields := strings.Split(part, "|")
-		if len(fields) != 3 || fields[0] == "" || fields[1] == "" || fields[2] == "" {
-			return nil, errors.New("PHILO_AUTH_CREDENTIALS entries must be token|actor|owner")
+		if len(fields) != 3 || !validTokenField(fields[0]) || !validTokenField(fields[1]) || !validTokenField(fields[2]) {
+			return nil, errors.New("PHILO_AUTH_CREDENTIALS entries must be token|actor|owner without whitespace")
 		}
-		out = append(out, Credential{Token: fields[0], ActorID: fields[1], OwnerID: fields[2]})
+		out = append(out, Credential{
+			Token:   fields[0],
+			ActorID: domain.ActorID(fields[1]),
+			OwnerID: domain.OwnerID(fields[2]),
+		})
 	}
 	if len(out) == 0 {
-		return nil, errors.New("PHILO_AUTH_CREDENTIALS entries must be token|actor|owner")
+		return nil, errors.New("PHILO_AUTH_CREDENTIALS entries must be token|actor|owner without whitespace")
 	}
 	return out, nil
 }
 
 func bearerToken(header string) (string, bool) {
 	header = strings.TrimSpace(header)
-	if len(header) < len("Bearer ") || !strings.EqualFold(header[:len("Bearer ")], "Bearer ") {
+	const prefix = "Bearer "
+	if len(header) <= len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
 		return "", false
 	}
-	token := strings.TrimSpace(header[len("Bearer "):])
-	if token == "" || strings.ContainsAny(token, " \t\r\n") {
+	token := header[len(prefix):]
+	if !validTokenField(token) {
 		return "", false
 	}
 	return token, true
+}
+
+func validTokenField(s string) bool {
+	return s != "" && !strings.ContainsAny(s, " \t\r\n")
 }

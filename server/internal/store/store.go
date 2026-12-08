@@ -1,184 +1,99 @@
-// Package store is the Postgres source of truth for agents, sessions,
-// messages, approvals, and tasks.
 package store
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/yosuang/philo/server/internal/domain"
 )
 
-var (
-	// ErrNotFound means the row does not exist.
-	ErrNotFound = errors.New("not found")
-	// ErrBusy means the session already has a streaming reply.
-	// A running task is not a streaming reply and is not this error.
-	ErrBusy = errors.New("reply in progress")
-	// ErrNotRetryable means the message cannot be regenerated.
-	ErrNotRetryable = errors.New("not retryable")
-	// ErrNotPending means the approval is not an open card. A decided card and
-	// a card invalidated by an edit are both not pending.
-	ErrNotPending = errors.New("not pending")
-	// ErrForbidden means the authenticated owner does not own the record.
-	ErrForbidden = errors.New("forbidden")
-	// ErrIdempotencyConflict means the scope is already bound to a different payload.
-	ErrIdempotencyConflict = errors.New("idempotency conflict")
-	// ErrCursorExpired means the business cursor is older than the retained log.
-	ErrCursorExpired = errors.New("business cursor expired")
-)
-
-// APIError is the persisted generation error.
-type APIError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+type AcceptMessageParams struct {
+	OwnerID        domain.OwnerID
+	SessionID      domain.SessionID
+	IdempotencyKey string
+	PayloadHash    string
+	Parts          []domain.ContentPart
+	Metadata       map[string]string
 }
 
-// Metadata identifies which adapter produced an assistant message.
-type Metadata struct {
-	Adapter string `json:"adapter"`
+type AcceptMessageResult struct {
+	TurnID     domain.TurnID
+	Message    domain.Message
+	Event      domain.BusinessEvent
+	InboxEvent domain.InboxEvent
+	Replayed   bool
 }
 
-// Agent is a configured assistant. OwnerID is the server tenant, not a
-// client-supplied credential and not a Makez workspace id.
-type Agent struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Instructions string    `json:"instructions"`
-	ModelID      string    `json:"modelId"`
-	OwnerID      string    `json:"-"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
-}
+type Store interface {
+	Migrate(ctx context.Context) error
+	Ping(ctx context.Context) error
+	Close() error
 
-// Session is one conversation with an agent.
-type Session struct {
-	ID        string    `json:"id"`
-	AgentID   string    `json:"agentId"`
-	Title     string    `json:"title"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
-}
+	PutSecret(ctx context.Context, ownerID domain.OwnerID, secretID domain.SecretID, plaintext []byte) error
+	GetSecret(ctx context.Context, ownerID domain.OwnerID, secretID domain.SecretID) ([]byte, error)
+	DeleteSecret(ctx context.Context, ownerID domain.OwnerID, secretID domain.SecretID) error
 
-// Message is one transcript row. Seq orders messages in one conversation.
-// A status change does not allocate another seq.
-type Message struct {
-	ID        string    `json:"id"`
-	SessionID string    `json:"sessionId"`
-	Seq       int64     `json:"seq"`
-	Role      string    `json:"role"`
-	Content   string    `json:"content"`
-	Status    string    `json:"status"`
-	Error     *APIError `json:"error,omitempty"`
-	Metadata  *Metadata `json:"metadata,omitempty"`
-	ReplyToID string    `json:"-"`
-	TurnID    string    `json:"-"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
-}
+	UpsertModelEndpoint(ctx context.Context, ep domain.ModelEndpoint) (domain.ModelEndpoint, error)
+	GetModelEndpoint(ctx context.Context, ownerID domain.OwnerID, endpointID domain.EndpointID) (domain.ModelEndpoint, error)
+	ListModelEndpoints(ctx context.Context, ownerID domain.OwnerID) ([]domain.ModelEndpoint, error)
+	DeleteModelEndpoint(ctx context.Context, ownerID domain.OwnerID, endpointID domain.EndpointID) error
+	SetRoleBinding(ctx context.Context, binding domain.RoleBinding) (domain.RoleBinding, error)
+	GetRoleBindings(ctx context.Context, ownerID domain.OwnerID) ([]domain.RoleBinding, error)
 
-// Approval is one card. It binds an immutable action snapshot and the
-// requester actor from the server-configured bearer. A client-supplied owner
-// is not that actor. Status invalid means the action changed and this card
-// is not a grant.
-type Approval struct {
-	ID               string          `json:"id"`
-	SessionID        string          `json:"sessionId"`
-	MessageID        string          `json:"messageId"`
-	Kind             string          `json:"kind"`
-	Summary          string          `json:"summary"`
-	Status           string          `json:"status"`
-	RequesterActorID string          `json:"requesterActorId,omitempty"`
-	ActionSnapshot   json.RawMessage `json:"actionSnapshot,omitempty"`
-	CreatedAt        time.Time       `json:"createdAt"`
-	UpdatedAt        time.Time       `json:"updatedAt"`
-}
+	CreateAgent(ctx context.Context, agent domain.Agent) (domain.Agent, error)
+	UpdateAgent(ctx context.Context, agent domain.Agent) (domain.Agent, error)
+	GetAgent(ctx context.Context, ownerID domain.OwnerID, agentID domain.AgentID) (domain.Agent, error)
+	ListAgents(ctx context.Context, ownerID domain.OwnerID) ([]domain.Agent, error)
 
-// WorkerClaim is text returned for a task. Snapshot, Decision, and OwnerID
-// are not grants and are not a client credential.
-type WorkerClaim struct {
-	Text     string
-	Snapshot json.RawMessage
-	Decision string
-	OwnerID  string
-}
+	OpenDefaultSession(ctx context.Context, ownerID domain.OwnerID, agentID domain.AgentID) (domain.Session, error)
+	CreateSession(ctx context.Context, ownerID domain.OwnerID, agentID domain.AgentID) (domain.Session, error)
+	GetSession(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID) (domain.Session, error)
+	UpdateSessionTaints(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID, flags ...domain.TaintFlag) (domain.Session, error)
 
-// Task is in-server work created only after an approval.
-type Task struct {
-	ID         string    `json:"id"`
-	SessionID  string    `json:"sessionId"`
-	ApprovalID string    `json:"approvalId"`
-	Status     string    `json:"status"`
-	Source     string    `json:"source"`
-	Result     string    `json:"result"`
-	CreatedAt  time.Time `json:"createdAt"`
-	UpdatedAt  time.Time `json:"updatedAt"`
-}
+	AcceptUserMessage(ctx context.Context, params AcceptMessageParams) (AcceptMessageResult, error)
+	CreateAssistantMessage(ctx context.Context, msg domain.Message) (domain.Message, error)
+	CompleteAssistantMessage(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID, messageID domain.MessageID, parts []domain.ContentPart, upstreamModel string, metadata map[string]string) (domain.Message, error)
+	FailAssistantMessage(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID, messageID domain.MessageID, status domain.MessageStatus, partialParts []domain.ContentPart, errDetail domain.ErrorDetail) (domain.Message, error)
+	ListMessages(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID, afterSeq int64, limit int) ([]domain.Message, error)
 
-// Turn is the user message and the streaming assistant placeholder.
-type Turn struct {
-	User      Message
-	Assistant Message
-	Session   Session
-}
+	SaveCompactionCheckpoint(ctx context.Context, cp domain.CompactionCheckpoint) (domain.CompactionCheckpoint, error)
+	GetLatestCompactionCheckpoint(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID) (domain.CompactionCheckpoint, error)
 
-// Decision is an approval transition and, on approve, the running task.
-type Decision struct {
-	Approval Approval
-	Task     *Task
-}
+	AppendBusinessEvent(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID, eventType string, payloadJSON []byte) (domain.BusinessEvent, error)
+	ListBusinessEventsAfter(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID, afterCursor int64, limit int) ([]domain.BusinessEvent, error)
+	PruneBusinessEventsBefore(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID, keepFromCursor int64) error
 
-// Store talks to Postgres.
-type Store struct {
-	pool *pgxpool.Pool
-}
+	ClaimSessionLease(ctx context.Context, sessionID domain.SessionID, holderID string, runID domain.RunID, ttl time.Duration, now time.Time) (domain.SessionLease, error)
+	RenewSessionLease(ctx context.Context, sessionID domain.SessionID, holderID string, epoch int64, ttl time.Duration, now time.Time) (domain.SessionLease, error)
+	ReleaseSessionLease(ctx context.Context, sessionID domain.SessionID, holderID string, epoch int64) error
 
-// Connect opens a pool. The caller migrates before serving.
-func Connect(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
-	cfg, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		return nil, fmt.Errorf("parse database url: %w", err)
-	}
-	cfg.MaxConns = 8
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		return nil, err
-	}
-	return pool, nil
-}
+	CreateRun(ctx context.Context, run domain.Run) (domain.Run, error)
+	TransitionRunState(ctx context.Context, ownerID domain.OwnerID, runID domain.RunID, to domain.RunState, errDetail *domain.ErrorDetail, now time.Time) (domain.Run, error)
+	GetRun(ctx context.Context, ownerID domain.OwnerID, runID domain.RunID) (domain.Run, error)
 
-// New wraps a pool.
-func New(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool}
-}
+	EnqueueInboxEvent(ctx context.Context, evt domain.InboxEvent) (domain.InboxEvent, error)
+	ClaimDueInboxEvents(ctx context.Context, workerID string, limit int, claimTTL time.Duration, now time.Time) ([]domain.InboxEvent, error)
+	CompleteInboxEvent(ctx context.Context, eventID domain.InboxEventID, workerID string) error
 
-// Ping checks the database.
-func (s *Store) Ping(ctx context.Context) error {
-	return s.pool.Ping(ctx)
-}
+	UpsertTimer(ctx context.Context, timer domain.Timer) (domain.Timer, error)
+	ListTimers(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID) ([]domain.Timer, error)
+	ClaimDueTimers(ctx context.Context, workerID string, limit int, claimTTL time.Duration, now time.Time) ([]domain.Timer, error)
+	CompleteTimerFire(ctx context.Context, timerID domain.TimerID, workerID string, firedAt, nextFireAt time.Time, enabled bool) error
 
-type scannable interface {
-	Scan(dest ...any) error
-}
+	CreateApproval(ctx context.Context, approval domain.Approval) (domain.Approval, error)
+	GetApproval(ctx context.Context, ownerID domain.OwnerID, approvalID domain.ApprovalID) (domain.Approval, error)
+	ListApprovals(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID) ([]domain.Approval, error)
+	DecideApproval(ctx context.Context, ownerID domain.OwnerID, approvalID domain.ApprovalID, status domain.ApprovalStatus, decidedBy domain.ActorID, now time.Time) (domain.Approval, error)
+	InvalidateAndReplaceApproval(ctx context.Context, ownerID domain.OwnerID, oldApprovalID domain.ApprovalID, replacement domain.Approval, now time.Time) (domain.Approval, domain.Approval, error)
 
-func now() time.Time {
-	return time.Now().UTC().Truncate(time.Microsecond)
-}
+	UpsertHandTask(ctx context.Context, task domain.HandTask) (domain.HandTask, error)
+	GetHandTask(ctx context.Context, ownerID domain.OwnerID, taskID domain.HandTaskID) (domain.HandTask, error)
+	ListHandTasks(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID) ([]domain.HandTask, error)
 
-func mapErr(err error) error {
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	return err
-}
-
-type queryer interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	PutMemoryFile(ctx context.Context, file domain.MemoryFile) (domain.MemoryFile, error)
+	GetMemoryFile(ctx context.Context, ownerID domain.OwnerID, agentID domain.AgentID, filePath string) (domain.MemoryFile, error)
+	ListMemoryFiles(ctx context.Context, ownerID domain.OwnerID, agentID domain.AgentID, layer domain.MemoryLayer) ([]domain.MemoryFile, error)
+	DeleteMemoryFile(ctx context.Context, ownerID domain.OwnerID, agentID domain.AgentID, filePath string) error
+	ReplaceMemoryChunksForFile(ctx context.Context, ownerID domain.OwnerID, agentID domain.AgentID, filePath string, layer domain.MemoryLayer, chunks []domain.MemoryChunk) error
+	SearchMemoryChunks(ctx context.Context, ownerID domain.OwnerID, agentID domain.AgentID, queryText string, queryEmbedding []float32, limit int) ([]domain.ScoredMemoryChunk, error)
 }

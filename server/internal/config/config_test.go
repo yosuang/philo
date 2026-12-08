@@ -1,139 +1,126 @@
 package config
 
 import (
+	"bytes"
+	"encoding/hex"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
-func TestHealthAdapter(t *testing.T) {
-	cases := []struct {
-		name string
-		cfg  Config
-		want string
-	}{
-		{name: "explicit fixture", cfg: Config{ExecutionFixture: ExecutionFixtureDev}, want: "dev"},
-		{name: "worker fixture", cfg: Config{ExecutionFixture: ExecutionFixtureWorker}, want: "worker"},
-		{name: "other fixture value", cfg: Config{ExecutionFixture: "other"}, want: "unavailable"},
-		{name: "adapter dev without fixture", cfg: Config{Adapter: "dev"}, want: "unavailable"},
-		{name: "provider with key", cfg: Config{Adapter: "provider", ProviderAPIKey: "k"}, want: "unavailable"},
-		{name: "provider without key", cfg: Config{Adapter: "provider"}, want: "unavailable"},
-		{name: "unknown", cfg: Config{Adapter: "other"}, want: "unavailable"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.cfg.HealthAdapter(); got != tc.want {
-				t.Fatalf("HealthAdapter() = %q, want %q", got, tc.want)
-			}
-		})
+func clearPhiloEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		"PHILO_DATABASE_URL",
+		"PHILO_DATA_DIR",
+		"PHILO_HTTP_ADDR",
+		"PHILO_AUTH_CREDENTIALS",
+		"PHILO_VAULT_KEY",
+		"PHILO_ALLOWED_ORIGINS",
+	} {
+		t.Setenv(k, "")
 	}
 }
 
-func TestWorkerFixtureDoesNotFinishTheTask(t *testing.T) {
-	worker := Config{ExecutionFixture: ExecutionFixtureWorker}
-	if !worker.DevFixture() || !worker.WorkerFixture() || worker.FinishesFixtureTask() || worker.HealthAdapter() != "worker" {
-		t.Fatalf("worker fixture = %+v health %s", worker, worker.HealthAdapter())
-	}
-	dev := Config{ExecutionFixture: ExecutionFixtureDev}
-	if !dev.DevFixture() || !dev.FinishesFixtureTask() || dev.WorkerFixture() || dev.HealthAdapter() != "dev" {
-		t.Fatalf("dev fixture = %+v", dev)
-	}
-	unset := Config{}
-	if unset.DevFixture() || unset.FinishesFixtureTask() || unset.WorkerFixture() {
-		t.Fatal("unset fixture opted in")
+func TestFromEnvRequiresDatabaseOrDataDir(t *testing.T) {
+	clearPhiloEnv(t)
+	if _, err := FromEnv(); err == nil {
+		t.Fatal("expected error when both PHILO_DATABASE_URL and PHILO_DATA_DIR are unset")
 	}
 }
 
-func TestFromEnvDefaults(t *testing.T) {
-	t.Setenv("PHILO_DATABASE_URL", "postgres://example")
-	t.Setenv("PHILO_HTTP_ADDR", "")
-	t.Setenv("PHILO_MODEL_ADAPTER", "")
-	t.Setenv("PHILO_PROVIDER_API_KEY", "")
-	t.Setenv("PHILO_PROVIDER_BASE_URL", "")
-	t.Setenv("PHILO_MAKEZ_URL", "")
-	t.Setenv("PHILO_DEV_CHUNK_DELAY", "")
-	t.Setenv("PHILO_EXECUTION_FIXTURE", "")
-	t.Setenv("PHILO_AUTH_CREDENTIALS", "")
+func TestPostgresRequiresExplicitVaultKey(t *testing.T) {
+	clearPhiloEnv(t)
+	t.Setenv("PHILO_DATABASE_URL", "postgres://user:pass@127.0.0.1:5432/philo")
+	if _, err := FromEnv(); err == nil {
+		t.Fatal("expected error when postgres has no PHILO_VAULT_KEY")
+	}
 
+	validHex := strings.Repeat("ab", 32)
+	t.Setenv("PHILO_VAULT_KEY", validHex)
+	t.Setenv("PHILO_ALLOWED_ORIGINS", "https://a.example, https://b.example")
 	cfg, err := FromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Adapter != "" {
-		t.Fatalf("adapter = %q, want empty", cfg.Adapter)
+	if cfg.StoreDriver != DriverPostgres {
+		t.Fatalf("StoreDriver = %q, want postgres", cfg.StoreDriver)
 	}
-	if cfg.DevFixture() {
-		t.Fatal("unset fixture selected dev")
+	if cfg.HTTPAddr != "127.0.0.1:8080" {
+		t.Fatalf("HTTPAddr = %q, want 127.0.0.1:8080", cfg.HTTPAddr)
 	}
-	if cfg.HTTPAddr != ":8080" {
-		t.Fatalf("addr = %q", cfg.HTTPAddr)
+	if cfg.EphemeralVaultKey {
+		t.Fatal("expected non-ephemeral vault key")
 	}
-	if cfg.ProviderBaseURL != "https://api.openai.com/v1" {
-		t.Fatalf("base url = %q", cfg.ProviderBaseURL)
+	wantKey, _ := hex.DecodeString(validHex)
+	if !bytes.Equal(cfg.VaultKey, wantKey) {
+		t.Fatal("VaultKey mismatch")
 	}
-	if cfg.DevChunkDelay != 40*time.Millisecond {
-		t.Fatalf("delay = %s", cfg.DevChunkDelay)
-	}
-	if cfg.HealthAdapter() != "unavailable" {
-		t.Fatalf("health adapter = %q", cfg.HealthAdapter())
+	if len(cfg.AllowedOrigins) != 2 || cfg.AllowedOrigins[0] != "https://a.example" || cfg.AllowedOrigins[1] != "https://b.example" {
+		t.Fatalf("AllowedOrigins = %#v", cfg.AllowedOrigins)
 	}
 }
 
-func TestExplicitFixtureStaysDev(t *testing.T) {
-	t.Setenv("PHILO_EXECUTION_FIXTURE", "dev")
-	t.Setenv("PHILO_MODEL_ADAPTER", "")
+func TestSQLiteDataDirPersistsVaultKeyAndRefusesSymlink(t *testing.T) {
+	clearPhiloEnv(t)
+	dir := filepath.Join(t.TempDir(), "data")
+	t.Setenv("PHILO_DATA_DIR", dir)
+
+	cfg1, err := FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg1.StoreDriver != DriverSQLite {
+		t.Fatalf("StoreDriver = %q, want sqlite", cfg1.StoreDriver)
+	}
+	if cfg1.DatabaseURL != filepath.Join(dir, "philo.db") {
+		t.Fatalf("DatabaseURL = %q", cfg1.DatabaseURL)
+	}
+	if cfg1.EphemeralVaultKey || len(cfg1.VaultKey) != 32 {
+		t.Fatalf("unexpected key state: ephemeral=%v len=%d", cfg1.EphemeralVaultKey, len(cfg1.VaultKey))
+	}
+
+	keyPath := filepath.Join(dir, "vault.key")
+	info, err := os.Lstat(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("vault.key mode = %o, want 0600", info.Mode().Perm())
+	}
+
+	cfg2, err := FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(cfg1.VaultKey, cfg2.VaultKey) {
+		t.Fatal("persisted vault.key was not reused across restarts")
+	}
+
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.WriteFile(target, make([]byte, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, keyPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FromEnv(); err == nil {
+		t.Fatal("symlinked vault.key was accepted")
+	}
+}
+
+func TestInMemorySQLiteGeneratesEphemeralVaultKey(t *testing.T) {
+	clearPhiloEnv(t)
+	t.Setenv("PHILO_DATABASE_URL", "sqlite://:memory:")
 	cfg, err := FromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.DevFixture() || cfg.HealthAdapter() != "dev" {
-		t.Fatalf("fixture = %q health = %q", cfg.ExecutionFixture, cfg.HealthAdapter())
-	}
-}
-
-func TestLiveMakezBindingGate(t *testing.T) {
-	if err := (Config{}).LiveMakez(); err != nil {
-		t.Fatal(err)
-	}
-	if (Config{}).MakezTestBinding() {
-		t.Fatal("empty config enabled a Makez call")
-	}
-	full := Config{
-		MakezAPIURL:      "http://127.0.0.1:9",
-		MakezAPIToken:    "machine-token-test",
-		MakezWorkspaceID: "ws-test",
-		MakezBinding:     TestMakezBinding,
-	}
-	if err := full.LiveMakez(); err != nil || !full.MakezTestBinding() {
-		t.Fatal(err)
-	}
-	partial := full
-	partial.MakezAPIToken = ""
-	if err := partial.LiveMakez(); err == nil {
-		t.Fatal("partial test binding was accepted")
-	}
-	production := full
-	production.MakezBinding = "owner-workspace"
-	if err := production.LiveMakez(); err == nil || !strings.Contains(err.Error(), "test-binding") {
-		t.Fatal(err)
-	}
-}
-
-func TestFromEnvProviderDoesNotBecomeDev(t *testing.T) {
-	t.Setenv("PHILO_DATABASE_URL", "postgres://example")
-	t.Setenv("PHILO_MODEL_ADAPTER", "provider")
-	t.Setenv("PHILO_PROVIDER_API_KEY", "")
-	cfg, err := FromEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Adapter != "provider" {
-		t.Fatalf("adapter = %q", cfg.Adapter)
-	}
-	if cfg.DevFixture() {
-		t.Fatal("provider became the dev fixture")
-	}
-	if cfg.HealthAdapter() == "dev" {
-		t.Fatalf("health = %q", cfg.HealthAdapter())
+	if cfg.StoreDriver != DriverSQLite || !cfg.EphemeralVaultKey || len(cfg.VaultKey) != 32 {
+		t.Fatalf("unexpected in-memory config: %+v", cfg)
 	}
 }
