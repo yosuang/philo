@@ -1,27 +1,27 @@
-//! Three columns: bot list, chat, and a details drawer that can close.
-
-use nsh_base::{button, theme};
+use nsh_base::{button, input, theme};
 use nsh_core::element::desktop::title_bar;
 use nsh_core::prelude::*;
 
-use crate::local::Shell;
+use crate::model::{Agent, HandTask, MemoryFile, ScoredMemoryChunk, Timer, ToolActivitySummary};
 use crate::pages;
+use crate::store::Store;
 use crate::ui;
 
 const SIDEBAR: f32 = 276.0;
 const RAIL: f32 = 76.0;
 const DETAILS: f32 = 300.0;
+const MEMORY_LAYERS: [&str; 4] = ["working", "semantic", "episodic", "procedural"];
 
-pub fn shell(shell: Shell) -> impl IntoElement {
+pub fn shell(store: Store) -> impl IntoElement {
     view()
         .flex_1()
         .flex_row()
         .overflow_hidden()
         .bg(move || theme().background)
         .text_color(move || theme().foreground)
-        .child(sidebar(shell))
-        .child(pages::column(shell))
-        .child(details(shell))
+        .child(sidebar(store))
+        .child(pages::column(store))
+        .child(details(store))
 }
 
 fn bar_height() -> Points {
@@ -29,10 +29,10 @@ fn bar_height() -> Points {
     px(top.max(52.0))
 }
 
-fn sidebar(shell: Shell) -> impl IntoElement {
+fn sidebar(store: Store) -> impl IntoElement {
     view()
         .w(move || {
-            if shell.sidebar_collapsed.get() {
+            if store.sidebar_collapsed.get() {
                 px(RAIL)
             } else {
                 px(SIDEBAR)
@@ -45,46 +45,46 @@ fn sidebar(shell: Shell) -> impl IntoElement {
         .border_r_1()
         .border_color(move || theme().sidebar_border)
         .child(
-            when(move || shell.sidebar_collapsed.get(), move || rail(shell))
-                .otherwise(move || expanded(shell)),
+            when(move || store.sidebar_collapsed.get(), move || rail(store))
+                .otherwise(move || expanded(store)),
         )
 }
 
-fn expanded(shell: Shell) -> impl IntoElement {
+fn expanded(store: Store) -> impl IntoElement {
     view()
         .flex_1()
         .min_h(px(0.0))
-        .child(sidebar_header(shell))
+        .child(sidebar_header(store))
         .child(when(
-            move || shell.search_open.get(),
-            move || search_field(shell),
+            move || store.search_open.get(),
+            move || search_field(store),
         ))
-        .child(bot_scroll(shell))
-        .child(user_row(shell))
+        .child(agent_scroll(store))
+        .child(connection_row(store))
 }
 
-fn rail(shell: Shell) -> impl IntoElement {
+fn rail(store: Store) -> impl IntoElement {
     view()
         .flex_1()
         .min_h(px(0.0))
         .items_center()
-        .pt(move || title_bar().top)
+        .pt(move || title_bar().top + px(6.0))
         .gap(px(8.0))
         .child(ui::icon_button(
-            shell,
+            store,
             "Search",
             "search",
             ui::Circle::White,
             || true,
-            move || shell.reveal_search(),
+            move || store.reveal_search(),
         ))
         .child(ui::icon_button(
-            shell,
+            store,
             "New bot",
             "plus",
             ui::Circle::White,
             || true,
-            move || shell.open_new(),
+            move || store.open_new_agent(),
         ))
         .child(
             scroll().flex_1().min_h(px(0.0)).w_full().child(
@@ -94,21 +94,22 @@ fn rail(shell: Shell) -> impl IntoElement {
                     .gap(px(8.0))
                     .py(px(8.0))
                     .child(each(
-                        move || shell.visible_bots(),
-                        |bot| bot.id.clone(),
-                        move |bot, _| {
-                            let id = bot.with(|item| item.id.clone());
-                            let shape = bot.with(|item| item.shape);
-                            let name = bot.with(|item| item.name.clone());
+                        move || store.visible_agents(),
+                        |agent| agent.id.clone(),
+                        move |agent, _| {
+                            let id = agent.with(|item| item.id.clone());
+                            let shape = agent.with(Agent::shape);
+                            let name = agent.with(|item| item.name.clone());
                             button()
                                 .accessibility_label(name)
                                 .rounded(px(18.0))
                                 .p(px(2.0))
                                 .cursor_pointer()
                                 .bg(move || {
-                                    let selected = shell.selected.get();
-                                    let mine = bot.with(|item| Some(&item.id) == selected.as_ref());
-                                    if mine {
+                                    let selected = store.selected_agent.get();
+                                    let active =
+                                        agent.with(|item| Some(&item.id) == selected.as_ref());
+                                    if active {
                                         theme().sidebar_accent
                                     } else {
                                         theme().sidebar
@@ -117,183 +118,141 @@ fn rail(shell: Shell) -> impl IntoElement {
                                 .focus(|style| {
                                     style.outline(px(2.0)).outline_color(move || theme().ring)
                                 })
-                                .on_press(move || shell.select(id.clone()))
+                                .on_press(move || store.select_agent(id.clone()))
                                 .child(ui::blob(shape, 32.0))
                         },
                     )),
             ),
         )
-        .child(
-            button()
-                .accessibility_label("Demo account")
-                .rounded(px(16.0))
-                .p(px(2.0))
-                .cursor_pointer()
-                .hover(|style| style.bg(move || theme().sidebar_accent))
-                .focus(|style| style.outline(px(2.0)).outline_color(move || theme().ring))
-                .on_press(move || shell.show_demo_profile())
-                .child(ui::portrait(32.0)),
-        )
         .child(ui::icon_button(
-            shell,
+            store,
+            "Server settings",
+            "server",
+            ui::Circle::White,
+            || true,
+            move || store.open_settings(),
+        ))
+        .child(ui::icon_button(
+            store,
             "Expand sidebar",
             "grid",
             ui::Circle::White,
             || true,
-            move || shell.toggle_sidebar(),
+            move || store.toggle_sidebar(),
         ))
         .child(view().h(px(8.0)))
 }
 
-fn sidebar_header(shell: Shell) -> impl IntoElement {
+fn sidebar_header(store: Store) -> impl IntoElement {
     view()
         .h(move || bar_height())
         .flex_row()
         .items_center()
-        .pl(move || title_bar().left + px(8.0))
+        .pl(move || title_bar().left + px(12.0))
         .pr(px(10.0))
         .gap(px(8.0))
         .window_drag(true)
         .child(view().flex_1().window_drag(true))
         .child(ui::icon_button(
-            shell,
+            store,
             "Search",
             "search",
             ui::Circle::White,
             || true,
-            move || shell.open_search(),
+            move || store.open_search(),
         ))
         .child(ui::icon_button(
-            shell,
+            store,
             "New bot",
             "plus",
             ui::Circle::White,
             || true,
-            move || shell.open_new(),
+            move || store.open_new_agent(),
         ))
 }
 
-fn search_field(shell: Shell) -> impl IntoElement {
-    // The rail's timer is cancelled when the rail unmounts, before this
-    // field exists. Layout means the field is in the tree, so focus here.
+fn search_field(store: Store) -> impl IntoElement {
+    let mut input_el = ui::field("Search bots")
+        .test_id("search")
+        .value(move || store.search_query.get())
+        .on_change(move |val: &str| store.search_query.set(val.to_owned()))
+        .w_full()
+        .h(px(34.0))
+        .rounded(px(17.0))
+        .border(px(0.0))
+        .shadow_sm()
+        .bg(move || theme().card)
+        .text_size(px(13.0))
+        .focus(|style| {
+            style
+                .outline(px(2.0))
+                .outline_offset(px(2.0))
+                .outline_color(move || theme().ring)
+        });
+    if let Some(field_ref) = &store.search_field {
+        input_el = input_el.element_ref(field_ref);
+    }
     view()
         .on_layout(move |_frame: &Bounds<Points>| {
-            if shell.take_search_focus() {
-                shell.search_field.focus();
+            if store.take_search_focus()
+                && let Some(field_ref) = store.search_field
+            {
+                field_ref.focus();
             }
         })
         .px(px(12.0))
         .pb(px(6.0))
-        .child(
-        ui::field("Search")
-            .element_ref(&shell.search_field)
-            .test_id("search")
-            .value(move || shell.query.get())
-            .on_change(move |text: &str| shell.set_query(text))
-            .w_full()
-            .h(px(34.0))
-            .rounded(px(17.0))
-            .border(px(0.0))
-            .shadow_sm()
-            .bg(move || theme().card)
-            .text_size(px(13.0))
-            // The field's border width is 0, so a focus color on that border
-            // never draws. The outline is the ring.
-            .focus(|style| {
-                style
-                    .outline(px(2.0))
-                    .outline_offset(px(2.0))
-                    .outline_color(move || theme().ring)
-            }),
-    )
+        .child(input_el)
 }
 
-fn bot_scroll(shell: Shell) -> impl IntoElement {
+fn agent_scroll(store: Store) -> impl IntoElement {
     scroll().flex_1().min_h(px(0.0)).child(
         view()
             .px(px(8.0))
             .pt(px(4.0))
             .pb(px(8.0))
             .gap(px(4.0))
-            .child(group(shell, "demo", "Demo"))
-            .child(group(shell, "unassigned", "Unassigned"))
+            .child(each(
+                move || store.visible_agents(),
+                |agent| agent.id.clone(),
+                move |agent, _| agent_row(store, agent),
+            ))
+            .child(when(
+                move || store.agents.with(Vec::is_empty),
+                move || {
+                    view()
+                        .px(px(12.0))
+                        .py(px(18.0))
+                        .gap(px(8.0))
+                        .child(ui::quiet(move || {
+                            if store.is_connected() {
+                                "No bots yet on this server. Press + to create your first bot."
+                                    .to_owned()
+                            } else {
+                                "Connect to a Cloud or Local philo-server in Settings to load bots."
+                                    .to_owned()
+                            }
+                        }))
+                },
+            ))
             .child(when(
                 move || {
-                    shell.search_open.get()
-                        && !shell.query.get().trim().is_empty()
-                        && !shell.any_match()
+                    !store.agents.with(Vec::is_empty) && store.visible_agents().is_empty()
                 },
                 || {
-                    view().px(px(12.0)).py(px(16.0)).child(ui::quiet(
-                        "No bots match. Demo rows are the only ones here.",
-                    ))
+                    view()
+                        .px(px(12.0))
+                        .py(px(16.0))
+                        .child(ui::quiet("No bots match that search."))
                 },
             )),
     )
 }
 
-fn group(shell: Shell, id: &'static str, title: &'static str) -> impl IntoElement {
-    // A query hides a group that has no name match. An empty header is not a row.
-    when(
-        move || shell.query.get().trim().is_empty() || !shell.bots_in(id).is_empty(),
-        move || {
-            view()
-                .gap(px(2.0))
-                .child(group_header(shell, id, title))
-                .child(when(
-                    move || shell.group_open(id) && !shell.bots_in(id).is_empty(),
-                    move || {
-                        view().gap(px(2.0)).child(each(
-                            move || shell.bots_in(id),
-                            |bot| bot.id.clone(),
-                            move |bot, _| bot_row(shell, bot),
-                        ))
-                    },
-                ))
-        },
-    )
-}
-
-fn group_header(shell: Shell, id: &'static str, title: &'static str) -> impl IntoElement {
-    button()
-        .w_full()
-        .flex_row()
-        .items_center()
-        .px(px(10.0))
-        .h(move || {
-            if shell.group_open(id) {
-                px(22.0)
-            } else {
-                px(32.0)
-            }
-        })
-        .rounded(px(10.0))
-        .cursor_pointer()
-        .bg(move || {
-            if shell.group_open(id) {
-                theme().sidebar
-            } else {
-                rgb(0xe9e9e9).into()
-            }
-        })
-        .hover(|style| style.bg(move || theme().sidebar_accent))
-        .focus(|style| style.outline(px(2.0)).outline_color(move || theme().ring))
-        .accessibility_label(title)
-        .on_press(move || shell.toggle_group(id))
-        .child(
-            text(title)
-                .flex_1()
-                .text_size(px(13.0))
-                .text_color(move || theme().muted_foreground),
-        )
-        .child(when(
-            move || !shell.group_open(id),
-            move || ui::glyph(shell, "chevron-right", false),
-        ))
-}
-
-fn bot_row(shell: Shell, bot: ReadSignal<crate::local::Bot>) -> impl IntoElement {
-    let id = bot.with(|item| item.id.clone());
+fn agent_row(store: Store, agent: ReadSignal<Agent>) -> impl IntoElement {
+    let id = agent.with(|item| item.id.clone());
+    let summary_id = id.clone();
+    let shape = agent.with(Agent::shape);
     button()
         .w_full()
         .flex_row()
@@ -304,9 +263,9 @@ fn bot_row(shell: Shell, bot: ReadSignal<crate::local::Bot>) -> impl IntoElement
         .rounded(px(14.0))
         .cursor_pointer()
         .bg(move || {
-            let selected = shell.selected.get();
-            let mine = bot.with(|item| Some(&item.id) == selected.as_ref());
-            if mine {
+            let selected = store.selected_agent.get();
+            let active = agent.with(|item| Some(&item.id) == selected.as_ref());
+            if active {
                 theme().sidebar_accent
             } else {
                 theme().sidebar
@@ -314,22 +273,22 @@ fn bot_row(shell: Shell, bot: ReadSignal<crate::local::Bot>) -> impl IntoElement
         })
         .hover(|style| style.bg(move || theme().sidebar_accent))
         .focus(|style| style.outline(px(2.0)).outline_color(move || theme().ring))
-        .on_press(move || shell.select(id.clone()))
-        .child(ui::blob(bot.with(|item| item.shape), 36.0))
+        .on_press(move || store.select_agent(id.clone()))
+        .child(ui::blob(shape, 36.0))
         .child(
             view()
                 .flex_1()
                 .min_w(px(0.0))
                 .gap(px(2.0))
                 .child(
-                    text(move || bot.with(|item| item.name.clone()))
+                    text(move || agent.with(|item| item.name.clone()))
                         .number_of_lines(1)
                         .text_size(px(14.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().sidebar_foreground),
                 )
                 .child(
-                    text(move || bot.with(|item| item.summary.clone()))
+                    text(move || store.preview(&summary_id))
                         .number_of_lines(1)
                         .text_size(px(12.0))
                         .text_color(move || theme().muted_foreground),
@@ -337,7 +296,7 @@ fn bot_row(shell: Shell, bot: ReadSignal<crate::local::Bot>) -> impl IntoElement
         )
 }
 
-fn user_row(shell: Shell) -> impl IntoElement {
+fn connection_row(store: Store) -> impl IntoElement {
     view()
         .flex_row()
         .items_center()
@@ -352,39 +311,50 @@ fn user_row(shell: Shell) -> impl IntoElement {
                 .min_w(px(0.0))
                 .flex_row()
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(8.0))
                 .cursor_pointer()
                 .rounded(px(10.0))
-                .px(px(4.0))
-                .py(px(4.0))
+                .px(px(6.0))
+                .py(px(5.0))
                 .hover(|style| style.bg(move || theme().sidebar_accent))
                 .focus(|style| style.outline(px(2.0)).outline_color(move || theme().ring))
-                .accessibility_label("Demo account")
-                .on_press(move || shell.show_demo_profile())
-                .child(ui::portrait(26.0))
+                .accessibility_label("Server connection settings")
+                .on_press(move || store.open_settings())
+                .child(ui::status_dot(move || store.connection_badge()))
                 .child(
-                    view().flex_1().min_w(px(0.0)).child(
-                        text("Demo")
-                            .number_of_lines(1)
-                            .text_size(px(13.0))
-                            .text_color(move || theme().sidebar_foreground),
-                    ),
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(1.0))
+                        .child(
+                            text(move || store.connection_badge().to_owned())
+                                .number_of_lines(1)
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || theme().sidebar_foreground),
+                        )
+                        .child(
+                            text(move || store.host_label())
+                                .number_of_lines(1)
+                                .text_size(px(11.0))
+                                .text_color(move || theme().muted_foreground),
+                        ),
                 ),
         )
         .child(ui::icon_button(
-            shell,
+            store,
             "Collapse sidebar",
             "grid",
             ui::Circle::White,
             || true,
-            move || shell.toggle_sidebar(),
+            move || store.toggle_sidebar(),
         ))
 }
 
-fn details(shell: Shell) -> impl IntoElement {
+fn details(store: Store) -> impl IntoElement {
     view()
         .w(move || {
-            if shell.details_open.get() {
+            if store.details_open.get() {
                 px(DETAILS)
             } else {
                 px(0.0)
@@ -396,25 +366,28 @@ fn details(shell: Shell) -> impl IntoElement {
         .bg(move || theme().background)
         .border_l_1()
         .border_color(move || theme().border)
-        .style_when(move || !shell.details_open.get(), |style| style.hidden())
-        .child(details_bar(shell))
+        .style_when(move || !store.details_open.get(), |style| style.hidden())
+        .child(details_bar(store))
         .child(
             scroll().flex_1().min_h(px(0.0)).child(
                 view()
                     .px(px(16.0))
                     .pb(px(24.0))
                     .gap(px(14.0))
-                    .child(identity(shell))
-                    .child(tabs(shell))
+                    .child(identity(store))
+                    .child(tabs(store))
                     .child(
-                        when(move || shell.library_on(), move || library(shell))
-                            .otherwise(move || activity(shell)),
+                        when(
+                            move || store.memory_tab.get(),
+                            move || memory_and_timers_tab(store),
+                        )
+                        .otherwise(move || activity_tab(store)),
                     ),
             ),
         )
 }
 
-fn details_bar(shell: Shell) -> impl IntoElement {
+fn details_bar(store: Store) -> impl IntoElement {
     view()
         .h(move || bar_height())
         .flex_row()
@@ -423,45 +396,71 @@ fn details_bar(shell: Shell) -> impl IntoElement {
         .pr(move || title_bar().right + px(10.0))
         .window_drag(true)
         .child(ui::icon_button(
-            shell,
+            store,
             "Close details",
             "close",
             ui::Circle::White,
             || true,
-            move || shell.close_details(),
+            move || store.close_details(),
         ))
 }
 
-fn identity(shell: Shell) -> impl IntoElement {
+fn identity(store: Store) -> impl IntoElement {
     view()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .pt(px(4.0))
-        .child(ui::blob_live(
-            move || shell.selected_bot().map(|bot| bot.shape).unwrap_or(0),
-            64.0,
-        ))
+        .child(ui::blob_live(move || store.active_agent_shape(), 60.0))
         .child(
-            text(move || {
-                shell
-                    .selected_bot()
-                    .map(|bot| bot.name)
-                    .unwrap_or_else(|| "Philo".to_owned())
-            })
-            .text_size(px(18.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .number_of_lines(1),
+            text(move || store.active_agent_name())
+                .text_size(px(17.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .number_of_lines(1),
         )
-        .child(ui::quiet(move || {
-            if shell.selected_bot().is_some_and(|bot| bot.demo) {
-                "Demo".to_owned()
-            } else {
-                "Local".to_owned()
-            }
-        }))
+        .child(ui::quiet(move || store.socket_label.get()))
+        .child(when(
+            move || {
+                store
+                    .current_session
+                    .get()
+                    .is_some_and(|sess| !sess.taints.is_empty())
+            },
+            move || {
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap(px(4.0))
+                    .child(each(
+                        move || {
+                            store
+                                .current_session
+                                .get()
+                                .map(|sess| sess.taints)
+                                .unwrap_or_default()
+                        },
+                        |taint| taint.clone(),
+                        |taint, _| {
+                            view()
+                                .px(px(8.0))
+                                .py(px(2.0))
+                                .rounded(px(10.0))
+                                .bg(rgb(0xfff1f2))
+                                .border_1()
+                                .border_color(rgb(0xfecdd3))
+                                .child(
+                                    text(move || format!("taint: {}", taint.get()))
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(0xbe123c)),
+                                )
+                        },
+                    ))
+            },
+        ))
 }
 
-fn tabs(shell: Shell) -> impl IntoElement {
+fn tabs(store: Store) -> impl IntoElement {
     view()
         .self_center()
         .flex_row()
@@ -469,18 +468,18 @@ fn tabs(shell: Shell) -> impl IntoElement {
         .gap(px(2.0))
         .rounded(px(18.0))
         .bg(move || theme().muted)
-        .child(tab(shell, "Activity", false))
-        .child(tab(shell, "Library", true))
+        .child(tab_button(store, "Activity", false))
+        .child(tab_button(store, "Memory & Timers", true))
 }
 
-fn tab(shell: Shell, label: &'static str, library: bool) -> impl IntoElement {
+fn tab_button(store: Store, label: &'static str, memory_on: bool) -> impl IntoElement {
     button()
-        .px(px(16.0))
+        .px(px(12.0))
         .py(px(6.0))
         .rounded(px(14.0))
         .cursor_pointer()
         .bg(move || {
-            if shell.library_on() == library {
+            if store.memory_tab.get() == memory_on {
                 theme().card
             } else {
                 theme().muted
@@ -488,300 +487,507 @@ fn tab(shell: Shell, label: &'static str, library: bool) -> impl IntoElement {
         })
         .shadow_sm()
         .style_when(
-            move || shell.library_on() != library,
+            move || store.memory_tab.get() != memory_on,
             |style| style.shadow_none(),
         )
         .focus(|style| style.outline(px(2.0)).outline_color(move || theme().ring))
         .accessibility_label(label)
-        .on_press(move || shell.show_library(library))
+        .on_press(move || store.show_memory_tab(memory_on))
         .child(
             text(label)
-                .text_size(px(14.0))
+                .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground),
         )
 }
 
-fn activity(shell: Shell) -> impl IntoElement {
+fn activity_tab(store: Store) -> impl IntoElement {
     view()
-        .gap(px(10.0))
-        .child(ui::section_label("Demo"))
-        .child(activity_card(shell))
-        .child(suggested(shell))
-        .child(computer(shell))
+        .gap(px(12.0))
+        .child(hands_card(store))
+        .child(hand_tasks_section(store))
+        .child(trajectory_section(store))
 }
 
-fn activity_card(shell: Shell) -> impl IntoElement {
-    view().gap(px(8.0)).child(
-        when(
-            move || shell.activity().is_empty(),
-            || {
-                card().child(ui::quiet(
-                    "No activity. Demo rows are samples, and nothing here is a run.",
-                ))
-            },
-        )
-        .otherwise(move || {
-            view()
-                .gap(px(8.0))
-                .child(card().child(each(
-                    move || shell.activity(),
-                    |row| row.id.clone(),
-                    move |row, _| activity_row(shell, row),
-                )))
-                .child(when(
-                    move || {
-                        !shell.activity_more_on()
-                            && shell.selected_bot().is_some_and(|bot| bot.demo)
-                    },
-                    move || {
-                        button()
-                            .self_center()
-                            .cursor_pointer()
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .rounded(px(8.0))
-                            .focus(|style| {
-                                style.outline(px(2.0)).outline_color(move || theme().ring)
+fn hands_card(store: Store) -> impl IntoElement {
+    view()
+        .gap(px(6.0))
+        .child(ui::section_label("Configured hands"))
+        .child(
+            card()
+                .gap(px(6.0))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .child(ui::quiet("Sandbox").flex_1())
+                        .child(
+                            text(move || {
+                                store
+                                    .active_agent()
+                                    .map(|a| {
+                                        if a.sandbox_driver.is_empty() {
+                                            "none".to_owned()
+                                        } else {
+                                            a.sandbox_driver
+                                        }
+                                    })
+                                    .unwrap_or_else(|| "none".to_owned())
                             })
-                            .accessibility_label("Show more")
-                            .on_press(move || shell.reveal_activity())
-                            .child(ui::quiet("Show more"))
-                    },
-                ))
-        }),
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .child(ui::quiet("Coding").flex_1())
+                        .child(
+                            text(move || {
+                                store
+                                    .active_agent()
+                                    .map(|a| {
+                                        if a.coding_driver.is_empty() {
+                                            "disabled".to_owned()
+                                        } else {
+                                            a.coding_driver
+                                        }
+                                    })
+                                    .unwrap_or_else(|| "disabled".to_owned())
+                            })
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM),
+                        ),
+                ),
+        )
+}
+
+fn hand_tasks_section(store: Store) -> impl IntoElement {
+    when(
+        move || !store.hand_tasks.with(Vec::is_empty),
+        move || {
+            view()
+                .gap(px(6.0))
+                .child(ui::section_label("Hand tasks"))
+                .child(card().gap(px(4.0)).child(each(
+                    move || store.hand_tasks.get(),
+                    |task| task.id.clone(),
+                    move |task, _| hand_task_row(store, task),
+                )))
+        },
     )
 }
 
-fn activity_row(shell: Shell, row: ReadSignal<crate::local::Activity>) -> impl IntoElement {
-    let id = row.with(|item| item.id.clone());
-    let sample = id == "sample";
-    let press_id = id.clone();
-    let note_id = id.clone();
-    let mark_id = id;
+fn hand_task_row(store: Store, task: ReadSignal<HandTask>) -> impl IntoElement {
+    let key = format!("hand:{}", task.with(|item| item.id.clone()));
+    let press_key = key.clone();
+    let open_key = key.clone();
     button()
         .w_full()
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .py(px(8.0))
-        .cursor_pointer()
+        .py(px(6.0))
+        .px(px(4.0))
         .rounded(px(8.0))
+        .cursor_pointer()
+        .hover(|style| style.bg(move || theme().accent))
+        .on_press(move || store.toggle_expanded(press_key.clone()))
+        .child(
+            view()
+                .w_full()
+                .gap(px(2.0))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(ui::tinted("clock", "#3b82c4"))
+                        .child(
+                            text(move || {
+                                task.with(|t| format!("{} ({})", t.slot, t.driver))
+                            })
+                            .flex_1()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .number_of_lines(1),
+                        )
+                        .child(ui::quiet(move || task.with(|t| t.status.clone()))),
+                )
+                .child(
+                    text(move || task.with(|t| t.summary.clone()))
+                        .text_size(px(12.0))
+                        .text_color(move || theme().muted_foreground)
+                        .number_of_lines(2),
+                )
+                .child(when(
+                    move || {
+                        store.is_expanded(&open_key)
+                            && task.with(|t| !t.result_json.trim().is_empty())
+                    },
+                    move || {
+                        text(move || task.with(|t| t.result_json.clone()))
+                            .text_size(px(11.0))
+                            .text_color(move || theme().foreground)
+                    },
+                )),
+        )
+}
+
+fn trajectory_section(store: Store) -> impl IntoElement {
+    view()
+        .gap(px(6.0))
+        .child(ui::section_label("Tool & thinking activity"))
+        .child(
+            when(
+                move || store.activities().is_empty(),
+                || {
+                    card().child(ui::quiet(
+                        "No tool calls or thinking blocks in this conversation yet.",
+                    ))
+                },
+            )
+            .otherwise(move || {
+                card().gap(px(4.0)).child(each(
+                    move || store.activities(),
+                    |item| item.id.clone(),
+                    move |item, _| trajectory_row(store, item),
+                ))
+            }),
+        )
+}
+
+fn trajectory_row(store: Store, row: ReadSignal<ToolActivitySummary>) -> impl IntoElement {
+    let key = format!("act:{}", row.with(|item| item.id.clone()));
+    let press_key = key.clone();
+    let check_key = key.clone();
+    let chevron_key = key;
+    let is_thinking = row.with(|item| item.kind == "thinking");
+    let is_err = row.with(|item| item.is_error);
+    button()
+        .w_full()
+        .py(px(6.0))
+        .px(px(4.0))
+        .rounded(px(8.0))
+        .cursor_pointer()
         .hover(|style| style.bg(move || theme().accent))
         .focus(|style| style.outline(px(2.0)).outline_color(move || theme().ring))
-        .accessibility_label(row.with(|item| item.title.clone()))
-        .on_press(move || shell.toggle_activity(press_id.clone()))
-        .child(ui::tinted(
-            if sample { "sparkle" } else { "check" },
-            if sample { "#f93598" } else { "#2f9d78" },
-        ))
+        .on_press(move || store.toggle_expanded(press_key.clone()))
+        .child(
+            view()
+                .w_full()
+                .gap(px(4.0))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(ui::tinted(
+                            if is_thinking { "sparkle" } else { "check" },
+                            if is_err {
+                                "#be123c"
+                            } else if is_thinking {
+                                "#f93598"
+                            } else {
+                                "#2f9d78"
+                            },
+                        ))
+                        .child(
+                            view()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(
+                                    text(move || row.with(|item| item.title.clone()))
+                                        .number_of_lines(1)
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::MEDIUM),
+                                )
+                                .child(
+                                    text(move || row.with(|item| item.status.clone()))
+                                        .number_of_lines(1)
+                                        .text_size(px(11.0))
+                                        .text_color(move || theme().muted_foreground),
+                                ),
+                        )
+                        .child(
+                            when(
+                                move || store.is_expanded(&chevron_key),
+                                move || ui::glyph(store, "chevron-down", false),
+                            )
+                            .otherwise(move || ui::glyph(store, "chevron-right", false)),
+                        ),
+                )
+                .child(when(
+                    move || store.is_expanded(&check_key),
+                    move || {
+                        view()
+                            .p(px(8.0))
+                            .rounded(px(8.0))
+                            .bg(move || theme().muted)
+                            .child(
+                                text(move || row.with(|item| item.detail.clone()))
+                                    .text_size(px(11.0))
+                                    .text_color(move || theme().foreground),
+                            )
+                    },
+                )),
+        )
+}
+
+fn memory_and_timers_tab(store: Store) -> impl IntoElement {
+    view()
+        .gap(px(14.0))
+        .child(timers_section(store))
+        .child(memories_section(store))
+}
+
+fn timers_section(store: Store) -> impl IntoElement {
+    view()
+        .gap(px(6.0))
+        .child(ui::section_label("Session timers"))
+        .child(
+            when(
+                move || store.timers.with(Vec::is_empty),
+                || card().child(ui::quiet("No active timers on this session.")),
+            )
+            .otherwise(move || {
+                card().gap(px(6.0)).child(each(
+                    move || store.timers.get(),
+                    |timer| timer.id.clone(),
+                    move |timer, _| timer_row(store, timer),
+                ))
+            }),
+        )
+        .child(
+            card()
+                .gap(px(6.0))
+                .child(ui::quiet("Add reminder timer"))
+                .child(
+                    ui::field("Timer name")
+                        .value(move || store.timer_name.get())
+                        .on_change(move |v: &str| store.timer_name.set(v.to_owned())),
+                )
+                .child(
+                    ui::field("Delay seconds (60) or cron (*/5 * * * *)")
+                        .value(move || store.timer_schedule.get())
+                        .on_change(move |v: &str| store.timer_schedule.set(v.to_owned())),
+                )
+                .child(
+                    ui::field("Wake prompt")
+                        .value(move || store.timer_prompt.get())
+                        .on_change(move |v: &str| store.timer_prompt.set(v.to_owned())),
+                )
+                .child(ui::text_button(
+                    "Add timer",
+                    false,
+                    move || store.selected_session.get().is_some(),
+                    move || store.add_timer(),
+                )),
+        )
+}
+
+fn timer_row(store: Store, timer_sig: ReadSignal<Timer>) -> impl IntoElement {
+    let id = timer_sig.with(|t| t.id.clone());
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .py(px(4.0))
         .child(
             view()
                 .flex_1()
                 .min_w(px(0.0))
                 .gap(px(2.0))
                 .child(
-                    text(move || row.with(|item| item.title.clone()))
-                        .number_of_lines(1)
-                        .text_size(px(14.0)),
+                    text(move || timer_sig.with(|t| t.name.clone()))
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .number_of_lines(1),
                 )
+                .child(ui::quiet(move || {
+                    timer_sig.with(|t| {
+                        if t.cron_expr.is_empty() {
+                            format!("Next: {}", t.next_fire_at)
+                        } else {
+                            format!("Cron: {}", t.cron_expr)
+                        }
+                    })
+                }))
                 .child(
-                    text(move || row.with(|item| item.status.clone()))
-                        .number_of_lines(1)
-                        .text_size(px(12.0))
-                        .text_color(move || theme().muted_foreground),
+                    text(move || timer_sig.with(|t| t.prompt.clone()))
+                        .text_size(px(11.0))
+                        .text_color(move || theme().muted_foreground)
+                        .number_of_lines(2),
+                ),
+        )
+        .child(ui::icon_button(
+            store,
+            "Delete timer",
+            "trash",
+            ui::Circle::Bare,
+            || true,
+            move || store.remove_timer(id.clone()),
+        ))
+}
+
+fn memories_section(store: Store) -> impl IntoElement {
+    view()
+        .gap(px(6.0))
+        .child(ui::section_label("Agent memories (/memories/)"))
+        .child(
+            view()
+                .flex_row()
+                .gap(px(6.0))
+                .child(
+                    ui::field("Search memories")
+                        .flex_1()
+                        .value(move || store.memory_query.get())
+                        .on_change(move |v: &str| store.memory_query.set(v.to_owned()))
+                        .on_submit(move |_: &str| store.run_memory_search()),
                 )
-                .child(when(
-                    move || shell.activity_expanded(&note_id),
-                    move || {
-                        text(move || row.with(|item| item.note.clone()))
-                            .text_size(px(12.0))
-                            .text_color(move || theme().foreground)
-                    },
+                .child(ui::icon_button(
+                    store,
+                    "Run memory search",
+                    "search",
+                    ui::Circle::White,
+                    || true,
+                    move || store.run_memory_search(),
                 )),
         )
+        .child(when(
+            move || !store.memory_hits.with(Vec::is_empty),
+            move || {
+                card().gap(px(6.0)).child(each(
+                    move || store.memory_hits.get(),
+                    |hit| hit.chunk.id.clone(),
+                    |hit, _| memory_hit_row(hit),
+                ))
+            },
+        ))
         .child(
             when(
-                move || shell.activity_expanded(&mark_id),
-                move || ui::glyph(shell, "chevron-down", false),
+                move || store.memories.with(Vec::is_empty),
+                || card().child(ui::quiet("No memory files saved for this bot yet.")),
             )
-            .otherwise(move || ui::glyph(shell, "chevron-right", false)),
+            .otherwise(move || {
+                card().gap(px(4.0)).child(each(
+                    move || store.memories.get(),
+                    |file| file.path.clone(),
+                    move |file, _| memory_file_row(store, file),
+                ))
+            }),
         )
-}
-
-fn suggested(shell: Shell) -> impl IntoElement {
-    view()
-        .gap(px(8.0))
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .child(ui::section_label("Suggested").flex_1())
+            card()
+                .gap(px(6.0))
+                .child(ui::quiet("Write memory file"))
                 .child(
-                    when(
-                        move || shell.suggested_hidden_on(),
-                        move || suggested_toggle(shell, "Show suggested", "Show"),
-                    )
-                    .otherwise(move || suggested_toggle(shell, "Hide suggested", "Hide")),
-                ),
-        )
-        .child(when(
-            move || !shell.suggested_hidden_on(),
-            move || {
-                card()
-                    .child(suggest_row(shell, "Share", "Not available", move || {
-                        shell.notice("Share is not available.");
-                    }))
-                    .child(suggest_row(shell, "Voice", "Not available", move || {
-                        shell.notice("Voice is not available. The microphone stays off.");
-                    }))
-            },
-        ))
-}
-
-fn suggested_toggle(shell: Shell, label: &'static str, word: &'static str) -> impl IntoElement {
-    button()
-        .cursor_pointer()
-        .px(px(6.0))
-        .py(px(2.0))
-        .rounded(px(8.0))
-        .focus(|style| style.outline(px(2.0)).outline_color(move || theme().ring))
-        .accessibility_label(label)
-        .on_press(move || shell.toggle_suggested())
-        .child(ui::quiet(word))
-}
-
-fn suggest_row(
-    shell: Shell,
-    title: &'static str,
-    detail: &'static str,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    button()
-        .w_full()
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .py(px(8.0))
-        .cursor_pointer()
-        .rounded(px(8.0))
-        .hover(|style| style.bg(move || theme().accent))
-        .focus(|style| style.outline(px(2.0)).outline_color(move || theme().ring))
-        .accessibility_label(title)
-        .on_press(on_press)
-        .child(ui::tinted(
-            if title == "Voice" { "mic" } else { "sparkle" },
-            if title == "Voice" {
-                "#6f6f6f"
-            } else {
-                "#7c6ad6"
-            },
-        ))
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .child(text(title).text_size(px(14.0)))
-                .child(
-                    text(detail)
-                        .text_size(px(12.0))
-                        .text_color(move || theme().muted_foreground),
-                ),
-        )
-        .child(ui::glyph(shell, "chevron-right", false))
-}
-
-fn library(shell: Shell) -> impl IntoElement {
-    view()
-        .gap(px(8.0))
-        .child(ui::section_label("Files"))
-        .child(ui::quiet(
-            "Local names only. Nothing is uploaded, and Connect is not available.",
-        ))
-        .child(file_list(shell))
-}
-
-fn file_list(shell: Shell) -> impl IntoElement {
-    when(
-        move || shell.files().is_empty(),
-        || card().child(ui::quiet("No files in this window.")),
-    )
-    .otherwise(move || {
-        card().child(each(
-            move || shell.files(),
-            |name| name.clone(),
-            move |name, _| {
-                button()
-                    .w_full()
-                    .flex_row()
-                    .items_center()
-                    .py(px(8.0))
-                    .cursor_pointer()
-                    .rounded(px(8.0))
-                    .hover(|style| style.bg(move || theme().accent))
-                    .focus(|style| style.outline(px(2.0)).outline_color(move || theme().ring))
-                    .on_press(move || {
-                        shell.notice("Demo file. It is not opened, and it is not sent.");
-                    })
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(
-                                text(move || name.get())
-                                    .number_of_lines(1)
-                                    .text_size(px(14.0)),
-                            )
-                            .child(ui::quiet("Demo file")),
-                    )
-                    .child(ui::glyph(shell, "chevron-right", false))
-            },
-        ))
-    })
-}
-
-fn computer(shell: Shell) -> impl IntoElement {
-    view()
-        .gap(px(8.0))
-        .child(ui::section_label("Computer"))
-        .child(
-            button()
-                .w_full()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .p(px(12.0))
-                .rounded(px(16.0))
-                .border_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().card)
-                .cursor_pointer()
-                .hover(|style| style.bg(move || theme().accent))
-                .focus(|style| style.outline(px(2.0)).outline_color(move || theme().ring))
-                .accessibility_label("Connect")
-                .on_press(move || shell.notice("Connect is not available."))
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .gap(px(2.0))
-                        .child(
-                            text("This computer")
-                                .text_size(px(14.0))
-                                .font_weight(FontWeight::SEMIBOLD),
-                        )
-                        .child(ui::quiet("Connect is not available.")),
+                    ui::field("/memories/notes.md")
+                        .value(move || store.memory_path.get())
+                        .on_change(move |v: &str| store.memory_path.set(v.to_owned())),
                 )
                 .child(
                     view()
-                        .w(px(72.0))
-                        .h(px(48.0))
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(4.0))
+                        .children(MEMORY_LAYERS.into_iter().map(|layer| {
+                            ui::pill_choice(
+                                layer,
+                                move || store.memory_layer.get() == layer,
+                                move || store.memory_layer.set(layer.to_owned()),
+                            )
+                        })),
+                )
+                .child(
+                    input()
+                        .placeholder("Markdown memory content")
+                        .multiline(true)
+                        .min_h(px(64.0))
+                        .px(px(10.0))
+                        .py(px(8.0))
                         .rounded(px(10.0))
+                        .border_1()
+                        .border_color(move || theme().input)
+                        .bg(move || theme().card)
+                        .text_size(px(12.0))
+                        .text_color(move || theme().foreground)
+                        .value(move || store.memory_content.get())
+                        .on_change(move |v: &str| store.memory_content.set(v.to_owned())),
+                )
+                .child(ui::text_button(
+                    "Save memory",
+                    false,
+                    move || store.selected_agent.get().is_some(),
+                    move || store.save_memory_file(),
+                )),
+        )
+}
+
+fn memory_hit_row(hit: ReadSignal<ScoredMemoryChunk>) -> impl IntoElement {
+    view()
+        .py(px(4.0))
+        .gap(px(2.0))
+        .child(
+            text(move || {
+                hit.with(|h| format!("{} ({:.3})", h.chunk.file_path, h.rrf_score))
+            })
+            .text_size(px(12.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .number_of_lines(1),
+        )
+        .child(
+            text(move || hit.with(|h| h.chunk.content.clone()))
+                .text_size(px(11.0))
+                .text_color(move || theme().muted_foreground)
+                .number_of_lines(3),
+        )
+}
+
+fn memory_file_row(store: Store, file: ReadSignal<MemoryFile>) -> impl IntoElement {
+    let key = format!("mem:{}", file.with(|f| f.path.clone()));
+    let press_key = key.clone();
+    let check_key = key;
+    button()
+        .w_full()
+        .py(px(6.0))
+        .px(px(4.0))
+        .rounded(px(8.0))
+        .cursor_pointer()
+        .hover(|style| style.bg(move || theme().accent))
+        .on_press(move || store.toggle_expanded(press_key.clone()))
+        .child(
+            view()
+                .w_full()
+                .gap(px(4.0))
+                .child(
+                    view()
+                        .flex_row()
                         .items_center()
-                        .justify_center()
-                        .bg(move || theme().muted)
-                        .child(ui::quiet("Not connected")),
-                ),
+                        .gap(px(6.0))
+                        .child(
+                            text(move || file.with(|f| f.path.clone()))
+                                .flex_1()
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .number_of_lines(1),
+                        )
+                        .child(ui::quiet(move || {
+                            file.with(|f| format!("{} v{}", f.layer, f.version))
+                        })),
+                )
+                .child(when(
+                    move || store.is_expanded(&check_key),
+                    move || {
+                        view()
+                            .p(px(8.0))
+                            .rounded(px(8.0))
+                            .bg(move || theme().muted)
+                            .child(
+                                text(move || file.with(|f| f.content.clone()))
+                                    .text_size(px(11.0))
+                                    .text_color(move || theme().foreground),
+                            )
+                    },
+                )),
         )
 }
 

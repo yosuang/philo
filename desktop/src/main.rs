@@ -1,5 +1,3 @@
-//! Runs the Rust application directly on the machine's native backend.
-
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 #[cfg(target_os = "linux")]
@@ -25,6 +23,4 @@ fn main() -> impl std::process::Termination {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-compile_error!(
-    "Run this binary on macOS, Windows or Linux; use the TSX entry with nsh run for iOS and Android."
-);
+compile_error!("Run this binary on macOS, Windows, or Linux.");

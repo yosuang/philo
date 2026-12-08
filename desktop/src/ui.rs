@@ -1,15 +1,11 @@
-//! Philo's controls. `nsh/base` supplies the behavior; the look is the shell's.
-
 use nsh_base::{button, input, theme};
 use nsh_core::prelude::*;
 
-use crate::local::{AppearanceChoice, Shell};
+use crate::store::{AppearanceChoice, Store};
 
-/// How a round control is filled. Send is lighter than a user bubble.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Circle {
     White,
-    Gray,
     Send,
     Bare,
 }
@@ -28,17 +24,20 @@ pub fn blob_live(shape: impl Fn() -> u8 + 'static, size: f32) -> impl IntoElemen
         .flex_shrink_0()
 }
 
-/// A small generic portrait for the demo profile. Not a letter, and not a person from the references.
-pub fn portrait(size: f32) -> impl IntoElement {
-    image(portrait_uri())
-        .size(px(size))
-        .rounded(px(size / 2.0))
-        .object_fit(ResizeMode::Cover)
+pub fn status_dot(badge: impl Fn() -> &'static str + 'static) -> impl IntoElement {
+    view()
+        .size(px(9.0))
+        .rounded(px(5.0))
         .flex_shrink_0()
+        .bg(move || match badge() {
+            "Cloud" => rgb(0x3b82c4).into(),
+            "Local server" => rgb(0x2f9d78).into(),
+            _ => theme().muted_foreground,
+        })
 }
 
 pub fn icon_button(
-    shell: Shell,
+    store: Store,
     label: &'static str,
     icon_name: &'static str,
     circle: Circle,
@@ -72,7 +71,6 @@ pub fn icon_button(
                 .bg(move || match circle {
                     Circle::White => theme().card,
                     Circle::Send => rgb(0xe5358d).into(),
-                    Circle::Gray => rgb(0xe6e6e8).into(),
                     Circle::Bare => rgba(0x00000000).into(),
                 })
                 .shadow_sm()
@@ -81,7 +79,6 @@ pub fn icon_button(
                     style.bg(move || match circle {
                         Circle::White => theme().accent,
                         Circle::Send => rgb(0xd42e80).into(),
-                        Circle::Gray => rgb(0xdadadc).into(),
                         Circle::Bare => rgba(0x00000000).into(),
                     })
                 })
@@ -94,7 +91,7 @@ pub fn icon_button(
                 .disabled(move || !enabled())
                 .disabled_style(|style| style.opacity(0.4))
                 .on_press(on_press)
-                .child(glyph(shell, icon_name, send)),
+                .child(glyph(store, icon_name, send)),
         )
 }
 
@@ -129,7 +126,7 @@ pub fn text_button(
         .on_press(on_press)
         .child(
             text(label)
-                .text_size(px(14.0))
+                .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || {
                     if filled {
@@ -141,10 +138,62 @@ pub fn text_button(
         )
 }
 
+pub fn pill_choice(
+    label: impl Into<SharedString>,
+    active: impl Fn() -> bool + Clone + 'static,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let shared: SharedString = label.into();
+    let active_border = active.clone();
+    let active_bg = active.clone();
+    let active_fg = active;
+    button()
+        .accessibility_label(shared.clone())
+        .px(px(12.0))
+        .py(px(6.0))
+        .rounded(px(14.0))
+        .cursor_pointer()
+        .border_1()
+        .border_color(move || {
+            if active_border() {
+                theme().primary
+            } else {
+                theme().border
+            }
+        })
+        .bg(move || {
+            if active_bg() {
+                theme().primary
+            } else {
+                theme().card
+            }
+        })
+        .hover(|style| style.opacity(0.92))
+        .focus(|style| {
+            style
+                .outline(px(2.0))
+                .outline_offset(px(2.0))
+                .outline_color(move || theme().ring)
+        })
+        .on_press(on_press)
+        .child(
+            text(shared)
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if active_fg() {
+                        theme().primary_foreground
+                    } else {
+                        theme().foreground
+                    }
+                }),
+        )
+}
+
 pub fn field(placeholder: &'static str) -> Input {
     input()
         .placeholder(placeholder)
-        .text_size(px(15.0))
+        .text_size(px(14.0))
         .text_color(move || theme().foreground)
         .px(px(12.0))
         .py(px(8.0))
@@ -158,6 +207,7 @@ pub fn field(placeholder: &'static str) -> Input {
 pub fn section_label(label: &'static str) -> Text {
     text(label)
         .text_size(px(13.0))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(move || theme().muted_foreground)
 }
 
@@ -178,26 +228,16 @@ pub fn tinted_size(name: &'static str, color: &'static str, size: f32) -> impl I
         .flex_shrink_0()
 }
 
-/// The small send mark between "Messaged" and the bot name. It does not send.
-pub fn plane_badge() -> impl IntoElement {
-    image(data_svg(
-        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='11' fill='#ececef'/><path fill='#3f3f46' d='M6.2 12.2l11.2-4.6-4.2 11.4-2.1-4.4-4.9-2.4z'/></svg>",
-    ))
-    .size(px(16.0))
-    .object_fit(ResizeMode::Contain)
-    .flex_shrink_0()
-}
-
-pub fn glyph(shell: Shell, name: &'static str, on_primary: bool) -> impl IntoElement {
-    image(move || icon_uri(shell, name, on_primary))
+pub fn glyph(store: Store, name: &'static str, on_primary: bool) -> impl IntoElement {
+    image(move || icon_uri(store, name, on_primary))
         .size(px(16.0))
         .object_fit(ResizeMode::Contain)
 }
 
-fn icon_uri(shell: Shell, name: &str, on_primary: bool) -> String {
+fn icon_uri(store: Store, name: &str, on_primary: bool) -> String {
     let color = if on_primary {
         "#ffffff"
-    } else if shell.appearance.get() == AppearanceChoice::Dark {
+    } else if store.appearance.get() == AppearanceChoice::Dark {
         "#f4f4f5"
     } else {
         "#2a2a2a"
@@ -235,9 +275,6 @@ fn svg_body(name: &str, color: &str) -> String {
         "down" => format!(
             "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9.5l6 6 6-6'/></svg>"
         ),
-        "mic" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round'><rect x='9' y='3.5' width='6' height='10' rx='3'/><path d='M6.5 11a5.5 5.5 0 0 0 11 0M12 16.5V20'/></svg>"
-        ),
         "grid" => format!(
             "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='{color}'><rect x='4' y='4' width='6.2' height='6.2' rx='1.4'/><rect x='13.8' y='4' width='6.2' height='6.2' rx='1.4'/><rect x='4' y='13.8' width='6.2' height='6.2' rx='1.4'/><rect x='13.8' y='13.8' width='6.2' height='6.2' rx='1.4'/></svg>"
         ),
@@ -256,6 +293,21 @@ fn svg_body(name: &str, color: &str) -> String {
         "clock" => format!(
             "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round'><circle cx='12' cy='12' r='8'/><path d='M12 8v4.5l3 2'/></svg>"
         ),
+        "sliders" => format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round'><path d='M4 7h10M18 7h2M14 5v4M4 17h4M12 17h8M8 15v4'/></svg>"
+        ),
+        "edit" => format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M15.5 5.5l3 3L8 19H5v-3L15.5 5.5z'/></svg>"
+        ),
+        "stop" => format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='{color}'><rect x='7' y='7' width='10' height='10' rx='2'/></svg>"
+        ),
+        "server" => format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3.5' y='4.5' width='17' height='6' rx='2'/><rect x='3.5' y='13.5' width='17' height='6' rx='2'/><circle cx='7.5' cy='7.5' r='1' fill='{color}'/><circle cx='7.5' cy='16.5' r='1' fill='{color}'/></svg>"
+        ),
+        "trash" => format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M5 7h14M9 7V5h6v2M7 7l1 12h8l1-12'/></svg>"
+        ),
         _ => format!(
             "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><circle cx='12' cy='12' r='3' fill='{color}'/></svg>"
         ),
@@ -263,37 +315,19 @@ fn svg_body(name: &str, color: &str) -> String {
 }
 
 fn blob_uri(shape: u8) -> String {
-    let body = match shape % 8 {
+    let body = match shape % 4 {
         0 => {
             "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path fill='#f93598' d='M18 30c0-8 6-14 14-14 6 0 10 3 12 7 6 1 10 6 10 12 0 7-6 12-13 12H20c-7 0-12-5-12-12 0-5 3-9 8-11 0-1 1-3 2-4z'/><circle cx='24' cy='32' r='4' fill='#fff'/><circle cx='36' cy='30' r='4' fill='#fff'/></svg>"
         }
         1 => {
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path fill='#2f9d78' d='M14 36c0-12 8-22 18-22 8 0 14 4 18 10 6 2 10 8 10 14 0 10-8 16-18 16H28C18 54 14 46 14 36z'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path fill='#2f9d78' d='M14 36c0-12 8-22 18-22 8 0 14 4 18 10 6 2 10 8 10 14 0 10-8 16-18 16H28C18 54 14 46 14 36z'/><circle cx='26' cy='34' r='4' fill='#fff'/><circle cx='38' cy='34' r='4' fill='#fff'/></svg>"
         }
         2 => {
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='22' fill='#e23b4a'/><circle cx='24' cy='28' r='5' fill='#fff'/><circle cx='38' cy='30' r='5' fill='#fff'/></svg>"
-        }
-        3 => {
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='30' cy='32' r='20' fill='#1a1a1a'/><path fill='#f5a524' d='M48 40l2.2 4.6 5 .6-3.7 3.4.9 5-4.4-2.4-4.4 2.4.9-5-3.7-3.4 5-.6z'/></svg>"
-        }
-        4 => {
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path fill='#3b82c4' d='M32 8c10 12 18 20 18 30a18 18 0 1 1-36 0C14 28 22 20 32 8z'/></svg>"
-        }
-        5 => {
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path fill='#e0a23a' d='M16 28c0-10 8-16 16-16 10 0 18 8 18 18 0 12-8 22-18 22-8 0-16-6-16-16 0-3 0-6 0-8z'/></svg>"
-        }
-        6 => {
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path fill='#7c6ad6' d='M32 8l8 14 16 2-12 11 3 16-15-8-15 8 3-16L8 24l16-2z'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='22' fill='#3b82c4'/><circle cx='24' cy='29' r='4.5' fill='#fff'/><circle cx='38' cy='31' r='4.5' fill='#fff'/></svg>"
         }
         _ => {
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path fill='#4aa3a8' d='M32 6c2 10 8 16 16 18-10 2-16 8-18 18-2-10-8-16-18-18 10-2 16-8 20-18z'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path fill='#7c6ad6' d='M32 10c12 0 22 9 22 21s-10 21-22 21-22-9-22-21 10-21 22-21z'/><circle cx='25' cy='31' r='4.5' fill='#fff'/><circle cx='39' cy='31' r='4.5' fill='#fff'/></svg>"
         }
     };
     data_svg(body)
-}
-
-fn portrait_uri() -> String {
-    data_svg(
-        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='32' fill='#efe6dc'/><ellipse cx='32' cy='26' rx='12' ry='13' fill='#e2b89a'/><path fill='#3d342c' d='M20 22c2-8 8-12 12-12s10 4 12 12c-4-3-8-4-12-4s-8 1-12 4z'/><path fill='#c9846a' d='M12 58c3-14 11-20 20-20s17 6 20 20'/></svg>",
-    )
 }

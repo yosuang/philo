@@ -1,15 +1,8 @@
-//! Philo desktop. The window is a local three-column shell.
-//! The server client stays in the crate and is not started.
-
-#[allow(dead_code)]
-mod client;
-mod local;
-#[allow(dead_code)]
-mod model;
+pub mod client;
+pub mod model;
 mod pages;
 mod shell;
-#[allow(dead_code)]
-mod store;
+pub mod store;
 mod ui;
 
 use nsh_core::desktop::{MenuRole, TitleBarStyle, WindowFrame};
@@ -18,28 +11,22 @@ use nsh_core::element::desktop::{
 };
 use nsh_core::prelude::*;
 
-use crate::local::{AppearanceChoice, Shell};
+use crate::store::{AppearanceChoice, Store};
 
-/// The crate's UI set (`nsh.json` `"rust"`).
 #[native_module("philo/native")]
 fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
 
-/// Philo's root window.
 #[component]
 pub fn App() -> impl IntoElement {
     let _ = env_logger::try_init();
-    // `nsh run` reads `nsh.json`'s theme. The binary applies the same file
-    // itself, so a direct launch is not stuck on the default neutral theme.
     if let Ok(theme) = nsh_base::Theme::from_json(include_str!("../theme.json")) {
         set_tokens(theme.into_tokens());
     }
-    let shell = Shell::boot();
+    let store = Store::boot();
     effect(|| {
         set_title("Philo");
-        // One window, the size `main` already asked for. Outer frame on
-        // macOS and Windows, GTK's default size on Linux. Not a new size.
         set_frame(WindowFrame {
             width: Some(px(1024.0)),
             height: Some(px(748.0)),
@@ -47,17 +34,19 @@ pub fn App() -> impl IntoElement {
         });
         set_title_bar(TitleBarStyle::Hidden, Some(px(52.0)));
     });
-    install_menu(shell);
-    on_key("escape", move |_| shell.dismiss_top());
-    on_key("mod+f", move |_| shell.open_search());
+    install_menu(store);
+    on_key("escape", move |_| store.dismiss_top());
+    on_key("mod+f", move |_| store.open_search());
+    on_key("mod+n", move |_| store.open_new_agent());
+    on_key("mod+,", move |_| store.open_settings());
     view()
         .flex_1()
         .bg(move || nsh_base::theme().background)
         .text_color(move || nsh_base::theme().foreground)
-        .child(shell::shell(shell))
+        .child(shell::shell(store))
 }
 
-fn install_menu(shell: Shell) {
+fn install_menu(store: Store) {
     effect(move || {
         set_application_menu(vec![
             MenuItem::submenu(
@@ -65,7 +54,10 @@ fn install_menu(shell: Shell) {
                 [
                     MenuItem::new("New bot")
                         .shortcut("mod+n")
-                        .on_select(move || shell.open_new()),
+                        .on_select(move || store.open_new_agent()),
+                    MenuItem::new("Settings")
+                        .shortcut("mod+,")
+                        .on_select(move || store.open_settings()),
                     MenuItem::separator(),
                     MenuItem::role(MenuRole::Quit).label("Quit"),
                 ],
@@ -86,18 +78,18 @@ fn install_menu(shell: Shell) {
                 "View",
                 [
                     MenuItem::new("Light appearance")
-                        .on_select(move || shell.set_appearance(AppearanceChoice::Light)),
+                        .on_select(move || store.set_appearance(AppearanceChoice::Light)),
                     MenuItem::new("Dark appearance")
-                        .on_select(move || shell.set_appearance(AppearanceChoice::Dark)),
+                        .on_select(move || store.set_appearance(AppearanceChoice::Dark)),
                     MenuItem::new("System appearance")
-                        .on_select(move || shell.set_appearance(AppearanceChoice::System)),
+                        .on_select(move || store.set_appearance(AppearanceChoice::System)),
                     MenuItem::separator(),
                     MenuItem::new("Sidebar")
                         .shortcut("mod+shift+b")
-                        .on_select(move || shell.toggle_sidebar()),
+                        .on_select(move || store.toggle_sidebar()),
                     MenuItem::new("Details")
                         .shortcut("mod+shift+d")
-                        .on_select(move || shell.toggle_details()),
+                        .on_select(move || store.toggle_details()),
                 ],
             ),
         ]);
