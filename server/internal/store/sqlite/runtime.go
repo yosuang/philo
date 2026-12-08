@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/yosuang/philo/server/internal/domain"
+	"github.com/yosuang/philo/server/internal/store"
 )
 
 func (s *Store) ClaimSessionLease(ctx context.Context, sessionID domain.SessionID, holderID string, runID domain.RunID, ttl time.Duration, now time.Time) (domain.SessionLease, error) {
@@ -353,6 +354,19 @@ func (s *Store) ClaimDueInboxEvents(ctx context.Context, workerID string, limit 
 	return claimed, nil
 }
 
+func (s *Store) ReleaseInboxEvent(ctx context.Context, eventID domain.InboxEventID, workerID string, availableAt time.Time) error {
+	availVal := normTime(availableAt)
+	res, err := s.writer.ExecContext(ctx, `
+		UPDATE inbox_events
+		SET status = 'pending', claimed_by = '', claim_expires_at = NULL, available_at = ?
+		WHERE id = ? AND status <> 'completed' AND (? = '' OR claimed_by = ?)
+	`, toNanos(availVal), string(eventID), workerID, workerID)
+	if err != nil {
+		return err
+	}
+	return requireRowsAffected(res)
+}
+
 func (s *Store) CompleteInboxEvent(ctx context.Context, eventID domain.InboxEventID, workerID string) error {
 	res, err := s.writer.ExecContext(ctx, `
 		UPDATE inbox_events
@@ -419,6 +433,25 @@ func (s *Store) UpsertTimer(ctx context.Context, timer domain.Timer) (domain.Tim
 	timer.CreatedAt = fromNanos(createdNs)
 	timer.UpdatedAt = fromNanos(updatedNs)
 	return timer, nil
+}
+
+func (s *Store) GetTimer(ctx context.Context, ownerID domain.OwnerID, timerID domain.TimerID) (domain.Timer, error) {
+	return scanTimer(s.reader.QueryRowContext(ctx, `
+		SELECT id, owner_id, session_id, name, cron_expr, next_fire_at, prompt, enabled, last_fired_at, created_at, updated_at
+		FROM timers
+		WHERE id = ? AND owner_id = ?
+	`, string(timerID), string(ownerID)))
+}
+
+func (s *Store) DeleteTimer(ctx context.Context, ownerID domain.OwnerID, timerID domain.TimerID) error {
+	res, err := s.writer.ExecContext(ctx,
+		`DELETE FROM timers WHERE id = ? AND owner_id = ?`,
+		string(timerID), string(ownerID),
+	)
+	if err != nil {
+		return err
+	}
+	return requireRowsAffected(res)
 }
 
 func (s *Store) ListTimers(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID) ([]domain.Timer, error) {
@@ -853,6 +886,187 @@ func (s *Store) ListHandTasks(ctx context.Context, ownerID domain.OwnerID, sessi
 		out = append(out, ht)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) RecoverOrphans(ctx context.Context, now time.Time) (store.OrphanRecoveryResult, error) {
+	nowVal := normTime(now)
+	nowNs := toNanos(nowVal)
+
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return store.OrphanRecoveryResult{}, err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE session_leases
+		SET holder_id = '', run_id = '', expires_at = 0
+		WHERE holder_id <> '' AND expires_at <= ?
+	`, nowNs); err != nil {
+		return store.OrphanRecoveryResult{}, err
+	}
+
+	errDetail := domain.ErrorDetail{
+		Code:    "interrupted",
+		Message: "interrupted by expired session lease",
+	}
+	errBytes, err := json.Marshal(errDetail)
+	if err != nil {
+		return store.OrphanRecoveryResult{}, err
+	}
+
+	msgRows, err := tx.QueryContext(ctx, `
+		SELECT m.id, m.session_id, m.owner_id, m.turn_id, m.seq, m.role, m.status, m.parts_json, m.upstream_model, m.error_json, m.metadata_json, m.created_at, m.updated_at
+		FROM messages m
+		WHERE m.status = 'streaming'
+		  AND NOT EXISTS (
+			SELECT 1 FROM session_leases sl
+			WHERE sl.session_id = m.session_id AND sl.holder_id <> '' AND sl.expires_at > ?
+		  )
+		ORDER BY m.created_at ASC, m.seq ASC
+	`, nowNs)
+	if err != nil {
+		return store.OrphanRecoveryResult{}, err
+	}
+	var orphanMsgs []domain.Message
+	for msgRows.Next() {
+		m, sErr := scanMessage(msgRows)
+		if sErr != nil {
+			msgRows.Close()
+			return store.OrphanRecoveryResult{}, sErr
+		}
+		orphanMsgs = append(orphanMsgs, m)
+	}
+	if err := msgRows.Err(); err != nil {
+		msgRows.Close()
+		return store.OrphanRecoveryResult{}, err
+	}
+	msgRows.Close()
+
+	var out store.OrphanRecoveryResult
+	for _, m := range orphanMsgs {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE messages
+			SET status = ?, error_json = ?, updated_at = ?
+			WHERE id = ? AND session_id = ? AND owner_id = ?
+		`, string(domain.MessageStatusError), string(errBytes), nowNs, string(m.ID), string(m.SessionID), string(m.OwnerID)); err != nil {
+			return store.OrphanRecoveryResult{}, err
+		}
+		m.Status = domain.MessageStatusError
+		cpErr := errDetail
+		m.Error = &cpErr
+		m.UpdatedAt = nowVal
+
+		var highWater int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT high_water FROM sessions WHERE id = ? AND owner_id = ?`,
+			string(m.SessionID), string(m.OwnerID),
+		).Scan(&highWater); err != nil {
+			return store.OrphanRecoveryResult{}, err
+		}
+		cursor := highWater + 1
+		payload, err := json.Marshal(m)
+		if err != nil {
+			return store.OrphanRecoveryResult{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO business_events (session_id, cursor, owner_id, event_type, payload_json, created_at)
+			VALUES (?, ?, ?, 'message.error', ?, ?)
+		`, string(m.SessionID), cursor, string(m.OwnerID), payload, nowNs); err != nil {
+			return store.OrphanRecoveryResult{}, err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE sessions SET high_water = ?, updated_at = ? WHERE id = ? AND owner_id = ?`,
+			cursor, nowNs, string(m.SessionID), string(m.OwnerID),
+		); err != nil {
+			return store.OrphanRecoveryResult{}, err
+		}
+		out.Messages = append(out.Messages, store.RecoveredMessage{
+			Message: m,
+			Event: domain.BusinessEvent{
+				Cursor:      cursor,
+				SessionID:   m.SessionID,
+				OwnerID:     m.OwnerID,
+				EventType:   "message.error",
+				PayloadJSON: payload,
+				CreatedAt:   nowVal,
+			},
+		})
+	}
+
+	runRows, err := tx.QueryContext(ctx, `
+		SELECT r.id, r.owner_id, r.session_id, r.trigger_event_id, r.state, r.error_json, r.started_at, r.updated_at, r.completed_at
+		FROM runs r
+		WHERE r.state NOT IN ('completed', 'failed', 'canceled')
+		  AND NOT EXISTS (
+			SELECT 1 FROM session_leases sl
+			WHERE sl.session_id = r.session_id AND sl.holder_id <> '' AND sl.run_id = r.id AND sl.expires_at > ?
+		  )
+		ORDER BY r.started_at ASC, r.id ASC
+	`, nowNs)
+	if err != nil {
+		return store.OrphanRecoveryResult{}, err
+	}
+	var orphanRuns []domain.Run
+	for runRows.Next() {
+		r, sErr := scanRun(runRows)
+		if sErr != nil {
+			runRows.Close()
+			return store.OrphanRecoveryResult{}, sErr
+		}
+		orphanRuns = append(orphanRuns, r)
+	}
+	if err := runRows.Err(); err != nil {
+		runRows.Close()
+		return store.OrphanRecoveryResult{}, err
+	}
+	runRows.Close()
+
+	for _, r := range orphanRuns {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE runs
+			SET state = ?, error_json = ?, updated_at = ?, completed_at = ?
+			WHERE id = ? AND owner_id = ?
+		`, string(domain.RunFailed), string(errBytes), nowNs, nowNs, string(r.ID), string(r.OwnerID)); err != nil {
+			return store.OrphanRecoveryResult{}, err
+		}
+		r.State = domain.RunFailed
+		cpErr := errDetail
+		r.Error = &cpErr
+		r.UpdatedAt = nowVal
+		comp := nowVal
+		r.CompletedAt = &comp
+		out.Runs = append(out.Runs, r)
+	}
+
+	inboxRes, err := tx.ExecContext(ctx, `
+		UPDATE inbox_events
+		SET status = 'pending', claimed_by = '', claim_expires_at = NULL
+		WHERE status = 'claimed' AND claim_expires_at <= ?
+	`, nowNs)
+	if err != nil {
+		return store.OrphanRecoveryResult{}, err
+	}
+	if n, nErr := inboxRes.RowsAffected(); nErr == nil {
+		out.ReclaimedInboxEvents = int(n)
+	}
+
+	timerRes, err := tx.ExecContext(ctx, `
+		UPDATE timers
+		SET claimed_by = '', claim_expires_at = NULL
+		WHERE claimed_by <> '' AND claim_expires_at <= ?
+	`, nowNs)
+	if err != nil {
+		return store.OrphanRecoveryResult{}, err
+	}
+	if n, nErr := timerRes.RowsAffected(); nErr == nil {
+		out.ReclaimedTimers = int(n)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return store.OrphanRecoveryResult{}, err
+	}
+	return out, nil
 }
 
 type rowScanner interface {

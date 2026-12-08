@@ -702,16 +702,36 @@ func (s *Store) AcceptUserMessage(ctx context.Context, params store.AcceptMessag
 	}, nil
 }
 
-func (s *Store) CreateAssistantMessage(ctx context.Context, msg domain.Message) (domain.Message, error) {
-	if msg.OwnerID == "" || msg.SessionID == "" {
-		return domain.Message{}, fmt.Errorf("%w: ownerID and sessionID are required", domain.ErrInvalidInput)
+func validMessageRole(r domain.MessageRole) bool {
+	switch r {
+	case domain.MessageRoleUser, domain.MessageRoleAssistant, domain.MessageRoleSystem, domain.MessageRoleTool:
+		return true
+	default:
+		return false
+	}
+}
+
+func validMessageStatus(st domain.MessageStatus) bool {
+	switch st {
+	case domain.MessageStatusStreaming, domain.MessageStatusComplete, domain.MessageStatusError, domain.MessageStatusCanceled:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Store) AppendMessage(ctx context.Context, msg domain.Message) (domain.Message, error) {
+	if msg.OwnerID == "" || msg.SessionID == "" || !validMessageRole(msg.Role) {
+		return domain.Message{}, fmt.Errorf("%w: ownerID, sessionID, and valid role are required", domain.ErrInvalidInput)
 	}
 	if msg.ID == "" {
 		msg.ID = domain.MessageID(uuid.NewString())
 	}
-	msg.Role = domain.MessageRoleAssistant
 	if msg.Status == "" {
-		msg.Status = domain.MessageStatusStreaming
+		msg.Status = domain.MessageStatusComplete
+	}
+	if !validMessageStatus(msg.Status) {
+		return domain.Message{}, fmt.Errorf("%w: invalid message status %q", domain.ErrInvalidInput, msg.Status)
 	}
 	if msg.Parts == nil {
 		msg.Parts = []domain.ContentPart{}
@@ -723,6 +743,14 @@ func (s *Store) CreateAssistantMessage(ctx context.Context, msg domain.Message) 
 	metaJSON, err := marshalStringMap(msg.Metadata)
 	if err != nil {
 		return domain.Message{}, err
+	}
+	var errJSON sql.NullString
+	if msg.Error != nil {
+		rawErr, mErr := json.Marshal(msg.Error)
+		if mErr != nil {
+			return domain.Message{}, mErr
+		}
+		errJSON = sql.NullString{String: string(rawErr), Valid: true}
 	}
 
 	tx, err := s.writer.BeginTx(ctx, nil)
@@ -751,9 +779,9 @@ func (s *Store) CreateAssistantMessage(ctx context.Context, msg domain.Message) 
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO messages (id, session_id, owner_id, turn_id, seq, role, status, parts_json, upstream_model, error_json, metadata_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, string(msg.ID), string(msg.SessionID), string(msg.OwnerID), string(msg.TurnID),
-		msg.Seq, string(msg.Role), string(msg.Status), string(partsJSON), msg.UpstreamModel, metaJSON, nowNs, nowNs); err != nil {
+		msg.Seq, string(msg.Role), string(msg.Status), string(partsJSON), msg.UpstreamModel, errJSON, metaJSON, nowNs, nowNs); err != nil {
 		return domain.Message{}, err
 	}
 
@@ -767,6 +795,14 @@ func (s *Store) CreateAssistantMessage(ctx context.Context, msg domain.Message) 
 		return domain.Message{}, err
 	}
 	return msg, nil
+}
+
+func (s *Store) CreateAssistantMessage(ctx context.Context, msg domain.Message) (domain.Message, error) {
+	msg.Role = domain.MessageRoleAssistant
+	if msg.Status == "" {
+		msg.Status = domain.MessageStatusStreaming
+	}
+	return s.AppendMessage(ctx, msg)
 }
 
 func (s *Store) CompleteAssistantMessage(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID, messageID domain.MessageID, parts []domain.ContentPart, upstreamModel string, metadata map[string]string) (domain.Message, error) {

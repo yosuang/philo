@@ -24,6 +24,18 @@ type AcceptMessageResult struct {
 	Replayed   bool
 }
 
+type RecoveredMessage struct {
+	Message domain.Message
+	Event   domain.BusinessEvent
+}
+
+type OrphanRecoveryResult struct {
+	Messages             []RecoveredMessage
+	Runs                 []domain.Run
+	ReclaimedInboxEvents int
+	ReclaimedTimers      int
+}
+
 type Store interface {
 	Migrate(ctx context.Context) error
 	Ping(ctx context.Context) error
@@ -51,6 +63,7 @@ type Store interface {
 	UpdateSessionTaints(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID, flags ...domain.TaintFlag) (domain.Session, error)
 
 	AcceptUserMessage(ctx context.Context, params AcceptMessageParams) (AcceptMessageResult, error)
+	AppendMessage(ctx context.Context, msg domain.Message) (domain.Message, error)
 	CreateAssistantMessage(ctx context.Context, msg domain.Message) (domain.Message, error)
 	CompleteAssistantMessage(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID, messageID domain.MessageID, parts []domain.ContentPart, upstreamModel string, metadata map[string]string) (domain.Message, error)
 	FailAssistantMessage(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID, messageID domain.MessageID, status domain.MessageStatus, partialParts []domain.ContentPart, errDetail domain.ErrorDetail) (domain.Message, error)
@@ -73,12 +86,17 @@ type Store interface {
 
 	EnqueueInboxEvent(ctx context.Context, evt domain.InboxEvent) (domain.InboxEvent, error)
 	ClaimDueInboxEvents(ctx context.Context, workerID string, limit int, claimTTL time.Duration, now time.Time) ([]domain.InboxEvent, error)
+	ReleaseInboxEvent(ctx context.Context, eventID domain.InboxEventID, workerID string, availableAt time.Time) error
 	CompleteInboxEvent(ctx context.Context, eventID domain.InboxEventID, workerID string) error
 
 	UpsertTimer(ctx context.Context, timer domain.Timer) (domain.Timer, error)
+	GetTimer(ctx context.Context, ownerID domain.OwnerID, timerID domain.TimerID) (domain.Timer, error)
+	DeleteTimer(ctx context.Context, ownerID domain.OwnerID, timerID domain.TimerID) error
 	ListTimers(ctx context.Context, ownerID domain.OwnerID, sessionID domain.SessionID) ([]domain.Timer, error)
 	ClaimDueTimers(ctx context.Context, workerID string, limit int, claimTTL time.Duration, now time.Time) ([]domain.Timer, error)
 	CompleteTimerFire(ctx context.Context, timerID domain.TimerID, workerID string, firedAt, nextFireAt time.Time, enabled bool) error
+
+	RecoverOrphans(ctx context.Context, now time.Time) (OrphanRecoveryResult, error)
 
 	CreateApproval(ctx context.Context, approval domain.Approval) (domain.Approval, error)
 	GetApproval(ctx context.Context, ownerID domain.OwnerID, approvalID domain.ApprovalID) (domain.Approval, error)

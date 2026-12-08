@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yosuang/philo/server/internal/auth"
 	"github.com/yosuang/philo/server/internal/config"
 	"github.com/yosuang/philo/server/internal/store/sqlite"
 	"github.com/yosuang/philo/server/internal/vault"
@@ -22,7 +23,8 @@ func TestHealthEndpointAndSecurityHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "philo.db"), v)
+	tmpDir := t.TempDir()
+	st, err := sqlite.Open(filepath.Join(tmpDir, "philo.db"), v)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,12 +33,23 @@ func TestHealthEndpointAndSecurityHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	cfg := config.Config{
+		StoreDriver: config.DriverSQLite,
+		DataDir:     tmpDir,
+		Credentials: []auth.Credential{
+			{Token: "tok-test", ActorID: "actor-1", OwnerID: "owner-1"},
+		},
+	}
+	handler, rt := buildApp(st, cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	rt.Start(ctx)
+
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := &http.Server{
-		Handler:           newHandler(st, config.DriverSQLite),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {
@@ -44,6 +57,8 @@ func TestHealthEndpointAndSecurityHeaders(t *testing.T) {
 	}()
 	t.Cleanup(func() {
 		_ = srv.Shutdown(context.Background())
+		cancel()
+		rt.Wait()
 	})
 
 	baseURL := "http://" + ln.Addr().String()
@@ -90,7 +105,22 @@ func TestHealthEndpointAndSecurityHeaders(t *testing.T) {
 		assertSecurityHeaders(t, mResp.Header)
 	}
 
-	notFoundResp, err := client.Get(baseURL + "/v1/missing")
+	unauthResp, err := client.Get(baseURL + "/v1/agents")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET /v1/agents status = %d, want 401", unauthResp.StatusCode)
+	}
+	assertSecurityHeaders(t, unauthResp.Header)
+
+	authReq, err := http.NewRequest(http.MethodGet, baseURL+"/v1/missing", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authReq.Header.Set("Authorization", "Bearer tok-test")
+	notFoundResp, err := client.Do(authReq)
 	if err != nil {
 		t.Fatal(err)
 	}

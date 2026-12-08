@@ -2,18 +2,26 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/yosuang/philo/server/internal/auth"
 	"github.com/yosuang/philo/server/internal/config"
+	"github.com/yosuang/philo/server/internal/hands"
+	"github.com/yosuang/philo/server/internal/httpapi"
+	"github.com/yosuang/philo/server/internal/hub"
+	"github.com/yosuang/philo/server/internal/llm"
+	"github.com/yosuang/philo/server/internal/memory"
+	"github.com/yosuang/philo/server/internal/policy"
+	"github.com/yosuang/philo/server/internal/runtime"
 	"github.com/yosuang/philo/server/internal/store"
 	"github.com/yosuang/philo/server/internal/store/postgres"
 	"github.com/yosuang/philo/server/internal/store/sqlite"
@@ -53,13 +61,15 @@ func main() {
 		log.Fatalf("migrate: %s", redactErr(err, cfg.DatabaseURL))
 	}
 
+	handler, rt := buildApp(st, cfg)
+	rt.Start(ctx)
+	defer rt.Wait()
+
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           newHandler(st, cfg.StoreDriver),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
 
@@ -84,10 +94,55 @@ func main() {
 			log.Fatalf("listen: %v", lErr)
 		}
 	case lErr := <-errCh:
+		stop()
 		if lErr != nil {
 			log.Fatalf("listen: %v", lErr)
 		}
 	}
+}
+
+func buildApp(st store.Store, cfg config.Config) (http.Handler, *runtime.Runtime) {
+	wsHub := hub.New(cfg.AllowedOrigins)
+	llmClient := llm.NewClient(nil, st.GetSecret)
+	resolver := runtime.ResolveRoleBinding(st)
+	router := llm.NewRoleRouter(llmClient, resolver)
+	gate := policy.NewGate(nil)
+	handsReg := hands.NewDefaultRegistry()
+	emb, rer, sum := runtime.NewMemoryAdapters(router, resolver)
+	memEngine := memory.NewEngine(st, emb, rer, sum)
+
+	workspaceBase := filepath.Join(os.TempDir(), "philo-workspaces")
+	if strings.TrimSpace(cfg.DataDir) != "" {
+		workspaceBase = filepath.Join(cfg.DataDir, "workspaces")
+	}
+
+	rt := runtime.New(runtime.Dependencies{
+		Store:      st,
+		LLMClient:  llmClient,
+		RoleRouter: router,
+		Hands:      handsReg,
+		Gate:       gate,
+		Memory:     memEngine,
+		Hub:        wsHub,
+	}, runtime.Config{
+		WorkspaceBaseDir: workspaceBase,
+	})
+
+	apiSrv := httpapi.NewServer(httpapi.Dependencies{
+		Store:       st,
+		StoreDriver: cfg.StoreDriver,
+		Auth:        auth.New(cfg.Credentials),
+		Hub:         wsHub,
+		LLMClient:   llmClient,
+		RoleRouter:  router,
+		Hands:       handsReg,
+		Memory:      memEngine,
+		Runtime:     rt,
+	}, httpapi.Options{
+		AllowedOrigins: cfg.AllowedOrigins,
+	})
+
+	return apiSrv, rt
 }
 
 func openStore(ctx context.Context, cfg config.Config, v *vault.Vault) (store.Store, error) {
@@ -119,65 +174,6 @@ func openStore(ctx context.Context, cfg config.Config, v *vault.Vault) (store.St
 	default:
 		return nil, errors.New("unsupported store driver")
 	}
-}
-
-func newHandler(st store.Store, driver string) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/health", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{
-				"error": map[string]string{
-					"code":    "method_not_allowed",
-					"message": "method not allowed",
-				},
-			})
-			return
-		}
-		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		err := st.Ping(pingCtx)
-		cancel()
-		if err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-				"status": "unavailable",
-				"driver": driver,
-			})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{
-			"status": "ok",
-			"driver": driver,
-		})
-	})
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		setSecurityHeaders(w)
-		if r.URL.Path != "/v1/health" {
-			writeJSON(w, http.StatusNotFound, map[string]any{
-				"error": map[string]string{
-					"code":    "not_found",
-					"message": "route not found",
-				},
-			})
-			return
-		}
-		mux.ServeHTTP(w, r)
-	})
-}
-
-func setSecurityHeaders(w http.ResponseWriter) {
-	h := w.Header()
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("X-Frame-Options", "DENY")
-	h.Set("Cache-Control", "no-store")
-	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }
 
 func redactErr(err error, dbURL string) string {
