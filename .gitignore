@@ -1,5 +1,6 @@
 .env
 .env.*
+/.philo-dev-data/
 /philo-server
 /server/philo-server
 *.exe
