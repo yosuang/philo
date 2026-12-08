@@ -15,6 +15,10 @@ import (
 	"github.com/yosuang/philo/server/internal/store"
 )
 
+func (s *Store) HasNativeVectorIndex() bool {
+	return true
+}
+
 func (s *Store) PutMemoryFile(ctx context.Context, file domain.MemoryFile) (domain.MemoryFile, error) {
 	if file.OwnerID == "" || file.AgentID == "" || !store.ValidMemoryLayer(file.Layer) {
 		return domain.MemoryFile{}, fmt.Errorf("%w: ownerID, agentID, and valid memory layer are required", domain.ErrInvalidInput)
