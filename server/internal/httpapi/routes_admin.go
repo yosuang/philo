@@ -90,25 +90,25 @@ type modelEndpointRequest struct {
 	AllowPlainHTTP    bool              `json:"allowPlainHttp"`
 }
 
-func validateEndpointRequest(req modelEndpointRequest) error {
+func validateEndpointRequest(req modelEndpointRequest) string {
 	switch req.Dialect {
 	case domain.DialectAnthropicMessages, domain.DialectOpenAIResponses, domain.DialectOpenAIChat:
 	default:
-		return domain.ErrInvalidInput
+		return "valid dialect is required (anthropic-messages, openai-responses, or openai-chat)"
 	}
 	rawURL := strings.TrimSpace(req.BaseURL)
 	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.Host == "" {
-		return domain.ErrInvalidInput
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return "valid baseUrl is required"
 	}
 	scheme := strings.ToLower(parsed.Scheme)
-	if scheme != "https" && !(req.AllowPlainHTTP && scheme == "http") {
-		return domain.ErrInvalidInput
+	if scheme == "http" && !req.AllowPlainHTTP {
+		return "plain HTTP baseUrl requires allowPlainHttp (enable 'Allow plain HTTP')"
 	}
-	if parsed.User != nil {
-		return domain.ErrInvalidInput
+	if scheme != "https" && scheme != "http" {
+		return "valid dialect and baseUrl are required"
 	}
-	return nil
+	return ""
 }
 
 func (s *Server) handleListModelEndpoints(w http.ResponseWriter, r *http.Request) {
@@ -130,8 +130,8 @@ func (s *Server) handleCreateModelEndpoint(w http.ResponseWriter, r *http.Reques
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	if err := validateEndpointRequest(req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "valid dialect and baseUrl are required")
+	if msg := validateEndpointRequest(req); msg != "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", msg)
 		return
 	}
 	saved, err := s.store.UpsertModelEndpoint(r.Context(), domain.ModelEndpoint{
@@ -163,8 +163,8 @@ func (s *Server) handlePutModelEndpoint(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	if err := validateEndpointRequest(req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "valid dialect and baseUrl are required")
+	if msg := validateEndpointRequest(req); msg != "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", msg)
 		return
 	}
 	saved, err := s.store.UpsertModelEndpoint(r.Context(), domain.ModelEndpoint{

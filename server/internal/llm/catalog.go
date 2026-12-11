@@ -205,11 +205,12 @@ type wireModelEntry struct {
 	ContextWindow            int             `json:"context_window"`
 	ContextLength            int             `json:"context_length"`
 	MaxOutputTokens          int             `json:"max_output_tokens"`
-	ReasoningLevels          []string        `json:"reasoning_levels"`
-	SupportedReasoningLevels []string        `json:"supported_reasoning_levels"`
+	ReasoningLevels          json.RawMessage `json:"reasoning_levels"`
+	SupportedReasoningLevels json.RawMessage `json:"supported_reasoning_levels"`
 	Modalities               json.RawMessage `json:"modalities"`
 	SupportsVision           *bool           `json:"supports_vision"`
 	SupportsTools            *bool           `json:"supports_tools"`
+	ToolCall                 *bool           `json:"tool_call"`
 	Kind                     string          `json:"kind"`
 }
 
@@ -262,9 +263,9 @@ func (c *Client) ListModels(ctx context.Context, ep domain.ModelEndpoint) ([]Dis
 		if ctxWin <= 0 {
 			ctxWin = entry.ContextLength
 		}
-		levels := entry.ReasoningLevels
+		levels := parseReasoningLevels(entry.ReasoningLevels)
 		if len(levels) == 0 {
-			levels = entry.SupportedReasoningLevels
+			levels = parseReasoningLevels(entry.SupportedReasoningLevels)
 		}
 		modalVision, hasModalities := parseModalitiesVision(entry.Modalities)
 		visionExplicit := entry.SupportsVision != nil || hasModalities
@@ -272,10 +273,12 @@ func (c *Client) ListModels(ctx context.Context, ep domain.ModelEndpoint) ([]Dis
 		if entry.SupportsVision != nil {
 			supportsVision = *entry.SupportsVision
 		}
-		toolsExplicit := entry.SupportsTools != nil
+		toolsExplicit := entry.SupportsTools != nil || entry.ToolCall != nil
 		supportsTools := false
 		if entry.SupportsTools != nil {
 			supportsTools = *entry.SupportsTools
+		} else if entry.ToolCall != nil {
+			supportsTools = *entry.ToolCall
 		}
 		rawCaps := domain.ModelCapabilities{
 			ContextWindow:   ctxWin,
@@ -294,6 +297,45 @@ func (c *Client) ListModels(ctx context.Context, ep domain.ModelEndpoint) ([]Dis
 		})
 	}
 	return out, nil
+}
+
+func parseReasoningLevels(raw json.RawMessage) []string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	var list []string
+	if json.Unmarshal(raw, &list) == nil {
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	var objs []struct {
+		Effort string `json:"effort"`
+		Level  string `json:"level"`
+		ID     string `json:"id"`
+	}
+	if json.Unmarshal(raw, &objs) == nil {
+		out := make([]string, 0, len(objs))
+		for _, item := range objs {
+			s := strings.TrimSpace(item.Effort)
+			if s == "" {
+				s = strings.TrimSpace(item.Level)
+			}
+			if s == "" {
+				s = strings.TrimSpace(item.ID)
+			}
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func parseModalitiesVision(raw json.RawMessage) (supportsVision bool, present bool) {

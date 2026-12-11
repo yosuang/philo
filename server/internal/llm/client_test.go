@@ -1195,3 +1195,59 @@ func BenchmarkWireDrivers(b *testing.B) {
 		})
 	}
 }
+
+func TestListModelsObjectReasoningLevels(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"object": "list",
+			"data": [
+				{
+					"id": "deepseek/deepseek-flash",
+					"display_name": "DeepSeek-V4.1-Flash",
+					"owned_by": "deepseek",
+					"context_window": 1048576,
+					"max_output_tokens": 393216,
+					"modalities": {"input": ["text", "image"], "output": ["text"]},
+					"reasoning_levels": ["none", "low", "high", "max"],
+					"supported_reasoning_levels": [{"effort": "none"}, {"effort": "low"}, {"effort": "high"}, {"effort": "max"}],
+					"tool_call": true
+				},
+				{
+					"id": "obj-only-reasoning",
+					"supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}],
+					"tool_call": false
+				}
+			]
+		}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.Client(), testSecretLookup(map[domain.SecretID]string{"sec": "gateway-key"}))
+	ep := domain.ModelEndpoint{
+		ID:             "local-gateway",
+		OwnerID:        "owner_1",
+		Dialect:        domain.DialectOpenAIResponses,
+		BaseURL:        srv.URL + "/v1",
+		APIKeySecretID: "sec",
+		AllowPlainHTTP: true,
+	}
+
+	models, err := client.ListModels(context.Background(), ep)
+	if err != nil {
+		t.Fatalf("ListModels failed on object reasoning_levels payload: %v", err)
+	}
+	if len(models) != 2 {
+		t.Fatalf("expected 2 models, got %d", len(models))
+	}
+	if models[0].ID != "deepseek/deepseek-flash" || !models[0].Capabilities.SupportsVision || !models[0].Capabilities.SupportsTools || len(models[0].Capabilities.ReasoningLevels) != 4 {
+		t.Fatalf("unexpected first model: %+v", models[0])
+	}
+	if models[1].ID != "obj-only-reasoning" || models[1].Capabilities.SupportsTools || len(models[1].Capabilities.ReasoningLevels) != 2 || models[1].Capabilities.ReasoningLevels[0] != "low" {
+		t.Fatalf("unexpected second model: %+v", models[1])
+	}
+}
