@@ -1,6 +1,9 @@
+use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nsh_core::platform::Appearance;
 use nsh_core::prelude::*;
@@ -52,6 +55,22 @@ fn report_synced(read_started_subscribed: bool, read_ok: bool) -> bool {
 
 fn extra_read_after_unready(subscribed_before: bool, subscribed_after: bool) -> bool {
     !subscribed_before && subscribed_after
+}
+
+fn new_submit_nonce() -> String {
+    static NEXT_NONCE: AtomicU64 = AtomicU64::new(1);
+    let seq = NEXT_NONCE.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let mut hasher = RandomState::new().build_hasher();
+    nanos.hash(&mut hasher);
+    pid.hash(&mut hasher);
+    seq.hash(&mut hasher);
+    let entropy = hasher.finish();
+    format!("{nanos:x}-{pid:x}-{seq:x}-{entropy:016x}")
 }
 
 struct LiveGate {
@@ -1158,6 +1177,9 @@ impl Store {
                 self.focus_composer();
             }
             Err(err) => {
+                if err.contains("idempotency_conflict") {
+                    self.clear_submit(&session_id, &trimmed);
+                }
                 if self.selected_agent.get().as_deref() == Some(agent_id.as_str()) {
                     self.draft.set(trimmed);
                     self.action_error.set(Some(err));
@@ -2374,7 +2396,8 @@ impl Store {
         }
         self.submit_serial.update(|n| *n += 1);
         let key = format!(
-            "philo-desktop-{}-{}-{}",
+            "philo-desktop-{}-{}-{}-{}",
+            new_submit_nonce(),
             self.connection_generation.get(),
             session_id,
             self.submit_serial.get()
@@ -2675,5 +2698,35 @@ mod tests {
         assert_eq!(read_retry_delay(4), Duration::from_secs(16));
         assert_eq!(read_retry_delay(5), Duration::from_secs(20));
         assert_eq!(read_retry_delay(99), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn submit_keys_are_unique_across_store_restarts_but_stable_for_pending_retries() {
+        let runtime = nsh_core::element::reactive::Runtime::default();
+        let _entered = runtime.enter();
+        let first_store =
+            Owner::detached().run(|| Store::new_unstarted("http://127.0.0.1:8080", "tok"));
+        let restarted_store =
+            Owner::detached().run(|| Store::new_unstarted("http://127.0.0.1:8080", "tok"));
+
+        let key1 = first_store.submit_key("sess-1", "hi");
+        let retry_key1 = first_store.submit_key("sess-1", "hi");
+        assert_eq!(
+            key1, retry_key1,
+            "retrying an unacknowledged submit must reuse the same Idempotency-Key"
+        );
+
+        let restarted_key1 = restarted_store.submit_key("sess-1", "hi");
+        assert_ne!(
+            key1, restarted_key1,
+            "a restarted desktop store must not collide with Idempotency-Keys from a prior launch"
+        );
+
+        first_store.clear_submit("sess-1", "hi");
+        let next_key = first_store.submit_key("sess-1", "hi");
+        assert_ne!(
+            key1, next_key,
+            "a subsequent identical message after completion must use a fresh Idempotency-Key"
+        );
     }
 }
