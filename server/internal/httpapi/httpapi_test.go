@@ -475,6 +475,18 @@ func TestFullLifecycleIdempotencyDeferredApprovalMemoriesAndCursorCatchup(t *tes
 	}
 
 	resp, body = h.doJSON(t, http.MethodPost, "/v1/model-endpoints", tokenTenantA, nil, map[string]any{
+		"id":             "ep-http-denied",
+		"label":          "Loopback HTTP without flag",
+		"dialect":        domain.DialectOpenAIResponses,
+		"baseUrl":        mockUpstream.URL + "/v1",
+		"apiKeySecretId": "up-key",
+		"allowPlainHttp": false,
+	})
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "allowPlainHttp") {
+		t.Fatalf("POST plain HTTP without allowPlainHttp = %d %s", resp.StatusCode, string(body))
+	}
+
+	resp, body = h.doJSON(t, http.MethodPost, "/v1/model-endpoints", tokenTenantA, nil, map[string]any{
 		"id":             "ep-main",
 		"label":          "Loopback Upstream",
 		"dialect":        domain.DialectOpenAIChat,
