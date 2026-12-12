@@ -11,7 +11,7 @@ use nsh_platform_windows as platform;
 fn main() -> impl std::process::Termination {
     env_logger::init();
     platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<nsh_app_philo::App>()),
+        platform::AppSource::Rust(platform::Root::of::<philo::App>()),
         platform::AppOptions {
             title: "Philo".to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]

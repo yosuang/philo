@@ -4,12 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use nsh_app_philo::client::{self, WsCmd, WsEvent};
-use nsh_app_philo::model::{
+use philo::client::{self, WsCmd, WsEvent};
+use philo::model::{
     AgentWriteRequest, CreateModelEndpointRequest, CreateTimerRequest, DIALECT_OPENAI_CHAT,
     ROLE_BRAIN_PRIMARY, WsFrame,
 };
-use nsh_app_philo::store::Store;
+use philo::store::Store;
 use nsh_core::prelude::Owner;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::unbounded_channel;
