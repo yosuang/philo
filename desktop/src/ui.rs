@@ -5,7 +5,7 @@ use crate::store::{AppearanceChoice, Store};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Circle {
-    White,
+    Surface,
     Send,
     Bare,
 }
@@ -26,12 +26,12 @@ pub fn blob_live(shape: impl Fn() -> u8 + 'static, size: f32) -> impl IntoElemen
 
 pub fn status_dot(badge: impl Fn() -> &'static str + 'static) -> impl IntoElement {
     view()
-        .size(px(9.0))
-        .rounded(px(5.0))
+        .size(px(8.0))
+        .rounded_full()
         .flex_shrink_0()
         .bg(move || match badge() {
-            "Cloud" => rgb(0x3b82c4).into(),
-            "Local server" => rgb(0x2f9d78).into(),
+            "Cloud" => rgb(0x2563eb).into(),
+            "Local server" => rgb(0x16a34a).into(),
             _ => theme().muted_foreground,
         })
 }
@@ -46,52 +46,67 @@ pub fn icon_button(
 ) -> impl IntoElement {
     let bare = circle == Circle::Bare;
     let send = circle == Circle::Send;
+    let size_px = match circle {
+        Circle::Bare => 28.0,
+        Circle::Surface => 30.0,
+        Circle::Send => 32.0,
+    };
     view()
         .tooltip(
             view()
                 .px(px(8.0))
                 .py(px(4.0))
                 .rounded(px(8.0))
+                .border(px(0.5))
+                .border_color(move || theme().border)
                 .bg(move || theme().popover)
+                .shadow_sm()
                 .child(
                     text(label)
-                        .text_size(px(12.0))
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(move || theme().popover_foreground),
                 ),
         )
         .child(
             button()
                 .accessibility_label(label)
-                .size(if bare { px(28.0) } else { px(34.0) })
-                .rounded(px(17.0))
+                .size(px(size_px))
+                .rounded_full()
                 .flex_row()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .transition_colors()
+                .border(if circle == Circle::Surface {
+                    px(0.5)
+                } else {
+                    px(0.0)
+                })
+                .border_color(move || theme().border)
                 .bg(move || match circle {
-                    Circle::White => theme().card,
+                    Circle::Surface => theme().card,
                     Circle::Send => theme().primary,
                     Circle::Bare => rgba(0x00000000).into(),
                 })
-                .shadow_sm()
-                .style_when(move || bare, |style| style.shadow_none())
                 .hover(|style| {
                     style.bg(move || match circle {
-                        Circle::White => theme().accent,
+                        Circle::Surface => theme().accent,
                         Circle::Send => theme().primary,
-                        Circle::Bare => rgba(0x00000000).into(),
+                        Circle::Bare => theme().accent,
                     })
                 })
+                .style_when(move || bare, |style| style.shadow_none())
                 .focus(|style| {
                     style
-                        .outline(px(2.0))
-                        .outline_offset(px(2.0))
+                        .outline(px(1.5))
+                        .outline_offset(px(1.5))
                         .outline_color(move || theme().ring)
                 })
                 .disabled(move || !enabled())
-                .disabled_style(|style| style.opacity(0.4))
+                .disabled_style(|style| style.opacity(0.32))
                 .on_press(on_press)
-                .child(glyph(store, icon_name, send)),
+                .child(glyph_size(store, icon_name, send, if send { 15.0 } else { 15.0 })),
         )
 }
 
@@ -103,11 +118,12 @@ pub fn text_button(
 ) -> impl IntoElement {
     button()
         .accessibility_label(label)
-        .px(px(16.0))
-        .py(px(8.0))
-        .rounded(px(18.0))
+        .px(px(15.0))
+        .py(px(7.0))
+        .rounded_full()
         .cursor_pointer()
-        .border_1()
+        .transition_colors()
+        .border(px(0.5))
         .border_color(move || {
             if filled {
                 theme().primary
@@ -119,28 +135,34 @@ pub fn text_button(
             if filled {
                 theme().primary
             } else {
-                theme().secondary
+                theme().card
             }
         })
-        .hover(|style| style.opacity(0.92))
+        .hover(move |style| {
+            if filled {
+                style.opacity(0.88)
+            } else {
+                style.bg(move || theme().accent)
+            }
+        })
         .focus(|style| {
             style
-                .outline(px(2.0))
-                .outline_offset(px(2.0))
+                .outline(px(1.5))
+                .outline_offset(px(1.5))
                 .outline_color(move || theme().ring)
         })
         .disabled(move || !enabled())
-        .disabled_style(|style| style.opacity(0.45))
+        .disabled_style(|style| style.opacity(0.4))
         .on_press(on_press)
         .child(
             text(label)
                 .text_size(px(13.0))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(move || {
                     if filled {
                         theme().primary_foreground
                     } else {
-                        theme().secondary_foreground
+                        theme().foreground
                     }
                 }),
         )
@@ -157,11 +179,12 @@ pub fn pill_choice(
     let active_fg = active;
     button()
         .accessibility_label(shared.clone())
-        .px(px(12.0))
-        .py(px(6.0))
-        .rounded(px(14.0))
+        .px(px(11.0))
+        .py(px(5.5))
+        .rounded_full()
         .cursor_pointer()
-        .border_1()
+        .transition_colors()
+        .border(px(0.5))
         .border_color(move || {
             if active_border() {
                 theme().primary
@@ -176,11 +199,11 @@ pub fn pill_choice(
                 theme().card
             }
         })
-        .hover(|style| style.opacity(0.92))
+        .hover(|style| style.opacity(0.9))
         .focus(|style| {
             style
-                .outline(px(2.0))
-                .outline_offset(px(2.0))
+                .outline(px(1.5))
+                .outline_offset(px(1.5))
                 .outline_color(move || theme().ring)
         })
         .on_press(on_press)
@@ -201,12 +224,12 @@ pub fn pill_choice(
 pub fn field(placeholder: &'static str) -> Input {
     input()
         .placeholder(placeholder)
-        .text_size(px(14.0))
+        .text_size(px(13.5))
         .text_color(move || theme().foreground)
         .px(px(12.0))
         .py(px(8.0))
-        .rounded(px(12.0))
-        .border_1()
+        .rounded(px(10.0))
+        .border(px(0.5))
         .border_color(move || theme().input)
         .bg(move || theme().card)
         .focus(|style| style.border_color(move || theme().ring))
@@ -214,7 +237,7 @@ pub fn field(placeholder: &'static str) -> Input {
 
 pub fn section_label(label: &'static str) -> Text {
     text(label)
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(move || theme().muted_foreground)
 }
@@ -226,7 +249,7 @@ pub fn quiet(label: impl IntoReactive<SharedString>) -> Text {
 }
 
 pub fn tinted(name: &'static str, color: &'static str) -> impl IntoElement {
-    tinted_size(name, color, 16.0)
+    tinted_size(name, color, 15.0)
 }
 
 pub fn tinted_size(name: &'static str, color: &'static str, size: f32) -> impl IntoElement {
@@ -241,7 +264,7 @@ pub fn tinted_live(spec: impl Fn() -> (&'static str, &'static str) + 'static) ->
         let (name, color) = spec();
         data_svg(&svg_body(name, color))
     })
-    .size(px(16.0))
+    .size(px(15.0))
     .object_fit(ResizeMode::Contain)
     .flex_shrink_0()
 }
@@ -254,20 +277,36 @@ pub fn is_dark(store: Store) -> bool {
     }
 }
 
-pub fn glyph(store: Store, name: &'static str, on_primary: bool) -> impl IntoElement {
+pub fn glyph_size(
+    store: Store,
+    name: &'static str,
+    on_primary: bool,
+    size: f32,
+) -> impl IntoElement {
     image(move || icon_uri(store, name, on_primary))
-        .size(px(16.0))
+        .size(px(size))
         .object_fit(ResizeMode::Contain)
+        .flex_shrink_0()
+}
+
+pub fn glyph_muted(store: Store, name: &'static str, size: f32) -> impl IntoElement {
+    image(move || {
+        let color = if is_dark(store) { "#95928b" } else { "#736f68" };
+        data_svg(&svg_body(name, color))
+    })
+    .size(px(size))
+    .object_fit(ResizeMode::Contain)
+    .flex_shrink_0()
 }
 
 fn icon_uri(store: Store, name: &str, on_primary: bool) -> String {
     let dark_mode = is_dark(store);
     let color = if on_primary {
-        if dark_mode { "#1a0a12" } else { "#ffffff" }
+        if dark_mode { "#141413" } else { "#fafaf9" }
     } else if dark_mode {
-        "#f4f4f5"
+        "#e7e5e0"
     } else {
-        "#2a2a2a"
+        "#292724"
     };
     data_svg(&svg_body(name, color))
 }
@@ -288,52 +327,67 @@ fn data_svg(body: &str) -> String {
 fn svg_body(name: &str, color: &str) -> String {
     match name {
         "search" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round'><circle cx='11' cy='11' r='6.5'/><path d='M16 16.5L20 20.5'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.85' stroke-linecap='round'><circle cx='11' cy='11' r='6.5'/><path d='M16 16l4 4'/></svg>"
         ),
         "plus" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round'><path d='M12 5.5v13M5.5 12h13'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.9' stroke-linecap='round'><path d='M12 5.5v13M5.5 12h13'/></svg>"
         ),
         "close" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round'><path d='M7 7l10 10M17 7L7 17'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.9' stroke-linecap='round'><path d='M7 7l10 10M17 7L7 17'/></svg>"
         ),
         "up" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M12 18V7M7 11.5L12 6.5l5 5'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 18V6.5M7 11.5L12 6.5l5 5'/></svg>"
         ),
         "down" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9.5l6 6 6-6'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M6.5 9.5l5.5 5.5 5.5-5.5'/></svg>"
+        ),
+        "sidebar" => format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><rect x='3.5' y='4.5' width='17' height='15' rx='3'/><path d='M9 4.5v15'/></svg>"
+        ),
+        "panel" => format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><rect x='3.5' y='4.5' width='17' height='15' rx='3'/><path d='M15 4.5v15'/></svg>"
+        ),
+        "terminal" => format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'><path d='M5.5 8l4.5 4-4.5 4'/><path d='M12 16h6.5'/></svg>"
+        ),
+        "compact" => format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'><path d='M5 7h14M7 12h10M9 17h6'/></svg>"
         ),
         "grid" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='{color}'><rect x='4' y='4' width='6.2' height='6.2' rx='1.4'/><rect x='13.8' y='4' width='6.2' height='6.2' rx='1.4'/><rect x='4' y='13.8' width='6.2' height='6.2' rx='1.4'/><rect x='13.8' y='13.8' width='6.2' height='6.2' rx='1.4'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><rect x='4.5' y='4.5' width='6' height='6' rx='1.5'/><rect x='13.5' y='4.5' width='6' height='6' rx='1.5'/><rect x='4.5' y='13.5' width='6' height='6' rx='1.5'/><rect x='13.5' y='13.5' width='6' height='6' rx='1.5'/></svg>"
         ),
         "chevron-right" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M9 6l6 6-6 6'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'><path d='M9.5 6.5L15 12l-5.5 5.5'/></svg>"
         ),
         "chevron-down" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'><path d='M6.5 9.5L12 15l5.5-5.5'/></svg>"
         ),
         "sparkle" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='{color}'><path d='M12 2l1.6 6.2L20 10l-6.4 1.8L12 18l-1.6-6.2L4 10l6.4-1.8L12 2z'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='{color}'><path d='M12 2.5l1.7 6.3L20 10.5l-6.3 1.7L12 18.5l-1.7-6.3L4 10.5l6.3-1.7L12 2.5z'/></svg>"
         ),
         "check" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9'/><path d='M8 12.2l2.4 2.4L16 9.2'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='8.5'/><path d='M8.5 12.2l2.3 2.3 4.7-4.8'/></svg>"
         ),
         "clock" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round'><circle cx='12' cy='12' r='8'/><path d='M12 8v4.5l3 2'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.85' stroke-linecap='round'><circle cx='12' cy='12' r='8'/><path d='M12 7.8v4.4l2.8 1.8'/></svg>"
+        ),
+        "gear" => format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'><path d='M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'/><circle cx='12' cy='12' r='3'/></svg>"
         ),
         "sliders" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round'><path d='M4 7h10M18 7h2M14 5v4M4 17h4M12 17h8M8 15v4'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.8' stroke-linecap='round'><path d='M4.5 7.5h9.5M18 7.5h1.5M14 5.5v4M4.5 16.5h3.5M12 16.5h7.5M8 14.5v4'/></svg>"
         ),
         "edit" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M15.5 5.5l3 3L8 19H5v-3L15.5 5.5z'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M15.2 5.2l3.6 3.6L8.8 18.8H5.2v-3.6L15.2 5.2z'/></svg>"
         ),
         "stop" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='{color}'><rect x='7' y='7' width='10' height='10' rx='2'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='{color}'><rect x='7.5' y='7.5' width='9' height='9' rx='2'/></svg>"
         ),
         "server" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3.5' y='4.5' width='17' height='6' rx='2'/><rect x='3.5' y='13.5' width='17' height='6' rx='2'/><circle cx='7.5' cy='7.5' r='1' fill='{color}'/><circle cx='7.5' cy='16.5' r='1' fill='{color}'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><rect x='4' y='4.5' width='16' height='6' rx='2'/><rect x='4' y='13.5' width='16' height='6' rx='2'/><circle cx='7.5' cy='7.5' r='0.9' fill='{color}'/><circle cx='7.5' cy='16.5' r='0.9' fill='{color}'/></svg>"
         ),
         "trash" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M5 7h14M9 7V5h6v2M7 7l1 12h8l1-12'/></svg>"
+            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M5.5 7h13M9.5 7V5.2h5V7M7.5 7l.8 11.5h7.4L16.5 7'/></svg>"
         ),
         _ => format!(
             "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><circle cx='12' cy='12' r='3' fill='{color}'/></svg>"
@@ -341,20 +395,18 @@ fn svg_body(name: &str, color: &str) -> String {
     }
 }
 
+/// Grok Bot-inspired expressive character avatars: soft geometric silhouettes
+/// with subtle depth and curious eyes so each Bot is recognizable at a glance.
 fn blob_uri(shape: u8) -> String {
     let body = match shape % 4 {
-        0 => {
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path fill='#f93598' d='M18 30c0-8 6-14 14-14 6 0 10 3 12 7 6 1 10 6 10 12 0 7-6 12-13 12H20c-7 0-12-5-12-12 0-5 3-9 8-11 0-1 1-3 2-4z'/><circle cx='24' cy='32' r='4' fill='#fff'/><circle cx='36' cy='30' r='4' fill='#fff'/></svg>"
-        }
-        1 => {
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path fill='#2f9d78' d='M14 36c0-12 8-22 18-22 8 0 14 4 18 10 6 2 10 8 10 14 0 10-8 16-18 16H28C18 54 14 46 14 36z'/><circle cx='26' cy='34' r='4' fill='#fff'/><circle cx='38' cy='34' r='4' fill='#fff'/></svg>"
-        }
-        2 => {
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='22' fill='#3b82c4'/><circle cx='24' cy='29' r='4.5' fill='#fff'/><circle cx='38' cy='31' r='4.5' fill='#fff'/></svg>"
-        }
-        _ => {
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path fill='#7c6ad6' d='M32 10c12 0 22 9 22 21s-10 21-22 21-22-9-22-21 10-21 22-21z'/><circle cx='25' cy='31' r='4.5' fill='#fff'/><circle cx='39' cy='31' r='4.5' fill='#fff'/></svg>"
-        }
+        // Warm Terracotta / Amber companion
+        0 => "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><linearGradient id='g0' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='#e8894f'/><stop offset='100%' stop-color='#c9642c'/></linearGradient></defs><rect x='4' y='4' width='56' height='56' rx='28' fill='url(#g0)'/><ellipse cx='24' cy='16' rx='13' ry='6' fill='#ffffff' opacity='0.14'/><ellipse cx='23.5' cy='31' rx='3.8' ry='4.8' fill='#ffffff'/><ellipse cx='40.5' cy='31' rx='3.8' ry='4.8' fill='#ffffff'/><circle cx='24.6' cy='30.4' r='1.8' fill='#1c1917'/><circle cx='41.6' cy='30.4' r='1.8' fill='#1c1917'/></svg>",
+        // Sage Emerald companion
+        1 => "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><linearGradient id='g1' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='#39a382'/><stop offset='100%' stop-color='#237a5f'/></linearGradient></defs><rect x='4' y='4' width='56' height='56' rx='22' fill='url(#g1)'/><ellipse cx='24' cy='15' rx='13' ry='6' fill='#ffffff' opacity='0.14'/><circle cx='24' cy='32' r='4.2' fill='#ffffff'/><circle cx='40' cy='32' r='4.2' fill='#ffffff'/><circle cx='25' cy='31.5' r='1.9' fill='#14231e'/><circle cx='41' cy='31.5' r='1.9' fill='#14231e'/></svg>",
+        // Slate Sky companion
+        2 => "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><linearGradient id='g2' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='#518fd6'/><stop offset='100%' stop-color='#2f6bb3'/></linearGradient></defs><rect x='4' y='4' width='56' height='56' rx='28' fill='url(#g2)'/><ellipse cx='25' cy='16' rx='13' ry='6' fill='#ffffff' opacity='0.15'/><ellipse cx='23.5' cy='30.5' rx='3.6' ry='4.6' fill='#ffffff'/><ellipse cx='40.5' cy='30.5' rx='3.6' ry='4.6' fill='#ffffff'/><circle cx='24.4' cy='29.8' r='1.8' fill='#152130'/><circle cx='41.4' cy='29.8' r='1.8' fill='#152130'/></svg>",
+        // Soft Indigo companion
+        _ => "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><linearGradient id='g3' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='#737be6'/><stop offset='100%' stop-color='#545bc4'/></linearGradient></defs><rect x='4' y='4' width='56' height='56' rx='24' fill='url(#g3)'/><ellipse cx='25' cy='15' rx='13' ry='6' fill='#ffffff' opacity='0.15'/><circle cx='24' cy='31.5' r='4.2' fill='#ffffff'/><circle cx='40' cy='31.5' r='4.2' fill='#ffffff'/><circle cx='25' cy='31' r='1.9' fill='#191b33'/><circle cx='41' cy='31' r='1.9' fill='#191b33'/></svg>",
     };
     data_svg(body)
 }

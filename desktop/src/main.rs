@@ -16,7 +16,7 @@ fn main() -> impl std::process::Termination {
             title: "Philo".to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             app_id: "com.example.philo".to_owned(),
-            size: (1024, 748),
+            size: (1120, 760),
             ..Default::default()
         },
     )

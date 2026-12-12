@@ -5,6 +5,8 @@ mod shell;
 pub mod store;
 mod ui;
 
+use nsh_base::text_view::{TextViewPart, TextViewParts};
+use nsh_base::theme;
 use nsh_core::desktop::{MenuRole, TitleBarStyle, WindowFrame};
 use nsh_core::element::desktop::{
     MenuItem, set_application_menu, set_frame, set_title, set_title_bar,
@@ -24,12 +26,13 @@ pub fn App() -> impl IntoElement {
     if let Ok(theme) = nsh_base::Theme::from_json(include_str!("../theme.json")) {
         set_tokens(theme.into_tokens());
     }
+    provide_context(grok_markdown_parts());
     let store = Store::boot();
     effect(|| {
         set_title("Philo");
         set_frame(WindowFrame {
-            width: Some(px(1024.0)),
-            height: Some(px(748.0)),
+            width: Some(px(1120.0)),
+            height: Some(px(760.0)),
             ..WindowFrame::default()
         });
         set_title_bar(TitleBarStyle::Hidden, Some(px(52.0)));
@@ -41,9 +44,64 @@ pub fn App() -> impl IntoElement {
     on_key("mod+,", move |_| store.open_settings());
     view()
         .flex_1()
-        .bg(move || nsh_base::theme().background)
-        .text_color(move || nsh_base::theme().foreground)
+        .bg(move || theme().background)
+        .text_color(move || theme().foreground)
         .child(shell::shell(store))
+}
+
+fn grok_markdown_parts() -> TextViewParts {
+    TextViewParts::new()
+        .part(TextViewPart::Root, |s| {
+            s.gap(px(8.0))
+                .text_size(px(14.5))
+                .line_height(px(22.0))
+                .text_color(move || theme().foreground)
+        })
+        .part(TextViewPart::Heading1, |s| {
+            s.text_size(px(18.0))
+                .line_height(px(25.0))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .part(TextViewPart::Heading2, |s| {
+            s.text_size(px(16.0))
+                .line_height(px(23.0))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .part(TextViewPart::Heading3, |s| {
+            s.text_size(px(14.5))
+                .line_height(px(21.0))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .part(TextViewPart::Code, |s| {
+            s.rounded(px(5.0))
+                .px(px(5.0))
+                .py(px(1.0))
+                .bg(move || theme().accent)
+                .text_size(px(13.0))
+        })
+        .part(TextViewPart::CodeBlock, |s| {
+            s.rounded(px(12.0))
+                .border(px(0.5))
+                .border_color(move || theme().border)
+                .bg(move || theme().card)
+                .text_size(px(12.5))
+                .line_height(px(20.0))
+        })
+        .part(TextViewPart::CodeBlockCode, |s| {
+            s.px(px(13.0)).py(px(11.0))
+        })
+        .part(TextViewPart::Table, |s| {
+            s.rounded(px(12.0))
+                .border(px(0.5))
+                .border_color(move || theme().border)
+                .bg(move || theme().card)
+        })
+        .part(TextViewPart::Blockquote, |s| {
+            s.border_l(px(2.0))
+                .border_color(move || theme().border)
+                .pl(px(12.0))
+                .text_color(move || theme().muted_foreground)
+        })
 }
 
 fn install_menu(store: Store) {
