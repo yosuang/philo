@@ -1329,37 +1329,6 @@ impl Store {
         });
     }
 
-    pub fn compact_current_session(self) {
-        let Some(session_id) = self.selected_session.get() else {
-            return;
-        };
-        let conn_gen = self.connection_generation.get();
-        let url = self.server_url.get();
-        let token = self.auth_token.get();
-        self.action_error.set(None);
-        let store = self;
-        go(async move {
-            match client::compact_session(&url, &token, &session_id, Some(4)).await {
-                Ok(compacted) => {
-                    if store.same_connection(conn_gen) {
-                        let msg = if compacted {
-                            "Compacted older context turns into a checkpoint."
-                        } else {
-                            "Context fits within budget without a new checkpoint."
-                        };
-                        store.status_notice.set(Some(msg.to_owned()));
-                        store.refresh_session_aux(conn_gen, &session_id).await;
-                    }
-                }
-                Err(err) => {
-                    if store.same_connection(conn_gen) {
-                        store.action_error.set(Some(err));
-                    }
-                }
-            }
-        });
-    }
-
     pub fn decide_approval(self, approval_id: String, decision: &'static str) {
         let store = self;
         go(async move {

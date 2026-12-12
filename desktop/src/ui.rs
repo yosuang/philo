@@ -759,9 +759,6 @@ fn svg_body(name: &str, color: &str) -> String {
         "terminal" => format!(
             "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'><path d='M5.5 8l4.5 4-4.5 4'/><path d='M12 16h6.5'/></svg>"
         ),
-        "compact" => format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'><path d='M5 7h14M7 12h10M9 17h6'/></svg>"
-        ),
         "grid" => format!(
             "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><rect x='4.5' y='4.5' width='6' height='6' rx='1.5'/><rect x='13.5' y='4.5' width='6' height='6' rx='1.5'/><rect x='4.5' y='13.5' width='6' height='6' rx='1.5'/><rect x='13.5' y='13.5' width='6' height='6' rx='1.5'/></svg>"
         ),
