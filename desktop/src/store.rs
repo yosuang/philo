@@ -145,28 +145,28 @@ pub struct StarterPrompt {
 static STARTER_CARDS: [StarterPrompt; 4] = [
     StarterPrompt {
         icon: "sparkle",
-        color: "#f93598",
+        color: "#d97736",
         title: "Plan today's priorities",
         detail: "Turn open work into an ordered checklist with clear next actions.",
         prompt: "Help me organize today's top priorities into an actionable plan.",
     },
     StarterPrompt {
         icon: "check",
-        color: "#2f9d78",
+        color: "#2b8a6e",
         title: "Save standing notes",
         detail: "Record project context or preferences in agent memory files.",
         prompt: "Save a semantic memory note summarizing our current engineering goals.",
     },
     StarterPrompt {
         icon: "clock",
-        color: "#3b82c4",
+        color: "#3b7bbf",
         title: "Schedule a reminder",
         detail: "Create a server-side timer that wakes the session even while offline.",
         prompt: "Schedule a timer in 15 minutes to check on deployment readiness.",
     },
     StarterPrompt {
-        icon: "grid",
-        color: "#7c6ad6",
+        icon: "terminal",
+        color: "#636ae0",
         title: "Review workspace state",
         detail: "Run sandbox checks with inline non-blocking approval cards.",
         prompt: "Inspect the workspace and summarize any blockers before we proceed.",
