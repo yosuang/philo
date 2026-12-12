@@ -1076,25 +1076,6 @@ fn composer(store: Store) -> impl IntoElement {
                         .items_center()
                         .gap(px(8.0))
                         .child(when(
-                            move || !store.messages.with(Vec::is_empty),
-                            move || {
-                                button()
-                                    .accessibility_label("Compact session context")
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(5.0))
-                                    .px(px(9.0))
-                                    .py(px(4.5))
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .transition_colors()
-                                    .hover(|style| style.bg(move || theme().accent))
-                                    .on_press(move || store.compact_current_session())
-                                    .child(ui::glyph_muted(store, "compact", 13.0))
-                                    .child(ui::quiet("Compact"))
-                            },
-                        ))
-                        .child(when(
                             move || store.rebuilt_from_snapshot.get(),
                             || ui::quiet("Synced"),
                         ))

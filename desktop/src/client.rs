@@ -243,29 +243,6 @@ pub async fn cancel_session(
         .unwrap_or(false))
 }
 
-pub async fn compact_session(
-    base: &str,
-    auth_token: &str,
-    session_id: &str,
-    keep_recent_turns: Option<i32>,
-) -> Result<bool, String> {
-    let payload = match keep_recent_turns {
-        Some(turns) => json!({ "keepRecentTurns": turns }),
-        None => json!({}),
-    };
-    let value = send_json(
-        "POST",
-        &endpoint(base, &format!("/v1/sessions/{session_id}/compact"))?,
-        auth_token,
-        payload,
-    )
-    .await?;
-    Ok(value
-        .get("compacted")
-        .and_then(Value::as_bool)
-        .unwrap_or(false))
-}
-
 pub async fn get_snapshot(
     base: &str,
     auth_token: &str,
