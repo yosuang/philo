@@ -94,6 +94,31 @@ pub enum Route {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SettingsTab {
+    General,
+    Server,
+    Models,
+}
+
+impl SettingsTab {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Server => "Server",
+            Self::Models => "Models",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::General => "sliders",
+            Self::Server => "server",
+            Self::Models => "cpu",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AppearanceChoice {
     System,
     Light,
@@ -223,6 +248,11 @@ pub struct Store {
     pub memories: Signal<Vec<MemoryFile>>,
     pub memory_hits: Signal<Vec<ScoredMemoryChunk>>,
     pub route: Signal<Route>,
+    pub settings_tab: Signal<SettingsTab>,
+    pub endpoint_editor_open: Signal<bool>,
+    pub endpoint_editing_id: Signal<Option<String>>,
+    pub discovering_endpoint: Signal<Option<String>>,
+    pub saving_endpoint: Signal<bool>,
     pub sidebar_collapsed: Signal<bool>,
     pub search_open: Signal<bool>,
     pub search_query: Signal<String>,
@@ -332,6 +362,11 @@ impl Store {
             memories: signal(Vec::new()),
             memory_hits: signal(Vec::new()),
             route: signal(Route::Chat),
+            settings_tab: signal(SettingsTab::General),
+            endpoint_editor_open: signal(false),
+            endpoint_editing_id: signal(None),
+            discovering_endpoint: signal(None),
+            saving_endpoint: signal(false),
             sidebar_collapsed: signal(false),
             search_open: signal(false),
             search_query: signal(String::new()),
@@ -529,7 +564,9 @@ impl Store {
     }
 
     pub fn dismiss_top(self) {
-        if !self.search_query.get().trim().is_empty() || self.search_open.get() {
+        if self.endpoint_editor_open.get() {
+            self.close_endpoint_editor();
+        } else if !self.search_query.get().trim().is_empty() || self.search_open.get() {
             self.search_open.set(false);
             self.search_query.set(String::new());
             self.focus_composer();
@@ -596,6 +633,47 @@ impl Store {
         });
     }
 
+    pub fn open_settings_tab(self, tab: SettingsTab) {
+        self.settings_tab.set(tab);
+        self.open_settings();
+    }
+
+    pub fn open_new_endpoint(self) {
+        self.endpoint_editing_id.set(None);
+        self.ep_id.set(String::new());
+        self.ep_label.set(String::new());
+        self.ep_dialect.set(DIALECT_OPENAI_RESPONSES.to_owned());
+        self.ep_base_url.set(String::new());
+        self.ep_api_key.set(String::new());
+        self.ep_session_header.set(String::new());
+        self.ep_allow_http.set(false);
+        self.action_error.set(None);
+        self.endpoint_editor_open.set(true);
+    }
+
+    pub fn open_edit_endpoint(self, ep: &ModelEndpoint) {
+        self.endpoint_editing_id.set(Some(ep.id.clone()));
+        self.ep_id.set(ep.id.clone());
+        self.ep_label.set(ep.label.clone());
+        self.ep_dialect.set(if ep.dialect.is_empty() {
+            DIALECT_OPENAI_RESPONSES.to_owned()
+        } else {
+            ep.dialect.clone()
+        });
+        self.ep_base_url.set(ep.base_url.clone());
+        self.ep_api_key.set(String::new());
+        self.ep_session_header.set(ep.session_header_name.clone());
+        self.ep_allow_http.set(ep.allow_plain_http);
+        self.action_error.set(None);
+        self.endpoint_editor_open.set(true);
+    }
+
+    pub fn close_endpoint_editor(self) {
+        self.endpoint_editor_open.set(false);
+        self.endpoint_editing_id.set(None);
+        self.action_error.set(None);
+    }
+
     pub fn open_chat(self) {
         self.route.set(Route::Chat);
         self.focus_composer();
@@ -649,6 +727,10 @@ impl Store {
             self.business_high_water.set(0);
             self.rebuilt_from_snapshot.set(false);
             self.sending.set(false);
+            self.saving_endpoint.set(false);
+            self.discovering_endpoint.set(None);
+            self.endpoint_editor_open.set(false);
+            self.endpoint_editing_id.set(None);
         }
 
         Ok(self.connection_generation.get())
@@ -687,6 +769,10 @@ impl Store {
         self.business_high_water.set(0);
         self.rebuilt_from_snapshot.set(false);
         self.sending.set(false);
+        self.saving_endpoint.set(false);
+        self.discovering_endpoint.set(None);
+        self.endpoint_editor_open.set(false);
+        self.endpoint_editing_id.set(None);
         self.status_notice
             .set(Some("Disconnected and cleared bearer token from memory.".to_owned()));
     }
@@ -1344,12 +1430,14 @@ impl Store {
         let url = self.server_url.get();
         let token = self.auth_token.get();
         self.action_error.set(None);
+        self.saving_endpoint.set(true);
 
         let mut secret_id = self.existing_endpoint_secret_id(&ep_id);
         if !api_key.is_empty() {
             secret_id = format!("ep-{ep_id}-key");
             if let Err(err) = client::put_secret(&url, &token, &secret_id, &api_key).await {
                 if self.same_connection(conn_gen) {
+                    self.saving_endpoint.set(false);
                     self.action_error.set(Some(err));
                 }
                 return;
@@ -1372,6 +1460,9 @@ impl Store {
                 if !self.same_connection(conn_gen) {
                     return;
                 }
+                self.saving_endpoint.set(false);
+                self.endpoint_editor_open.set(false);
+                self.endpoint_editing_id.set(None);
                 self.ep_id.set(String::new());
                 self.ep_label.set(String::new());
                 self.ep_base_url.set(String::new());
@@ -1386,6 +1477,7 @@ impl Store {
             }
             Err(err) => {
                 if self.same_connection(conn_gen) {
+                    self.saving_endpoint.set(false);
                     self.action_error.set(Some(err));
                 }
             }
@@ -1422,9 +1514,16 @@ impl Store {
         let url = self.server_url.get();
         let token = self.auth_token.get();
         self.action_error.set(None);
+        self.discovering_endpoint.set(Some(endpoint_id.clone()));
         let store = self;
         go(async move {
-            match client::list_endpoint_models(&url, &token, &endpoint_id).await {
+            let result = client::list_endpoint_models(&url, &token, &endpoint_id).await;
+            if store.same_connection(conn_gen)
+                && store.discovering_endpoint.get().as_deref() == Some(endpoint_id.as_str())
+            {
+                store.discovering_endpoint.set(None);
+            }
+            match result {
                 Ok(models) => {
                     if store.same_connection(conn_gen) {
                         let count = models.len();
@@ -2808,6 +2907,43 @@ mod tests {
             assert!(store.messages.get().is_empty());
             assert!(store.endpoints.get().is_empty());
             assert_eq!(store.thread_count(), 0);
+        });
+    }
+
+    #[test]
+    fn settings_endpoint_editor_prefills_and_escape_closes_dialog_before_settings() {
+        with_store(|store| {
+            store.route.set(Route::Settings);
+            store.settings_tab.set(SettingsTab::Models);
+            let existing = ModelEndpoint {
+                id: "magpie".to_owned(),
+                label: "Magpie".to_owned(),
+                dialect: DIALECT_OPENAI_RESPONSES.to_owned(),
+                base_url: "http://127.0.0.1:3425/v1".to_owned(),
+                session_header_name: "X-Session-Id".to_owned(),
+                allow_plain_http: true,
+                ..ModelEndpoint::default()
+            };
+            store.open_edit_endpoint(&existing);
+            assert!(store.endpoint_editor_open.get());
+            assert_eq!(store.endpoint_editing_id.get().as_deref(), Some("magpie"));
+            assert_eq!(store.ep_label.get(), "Magpie");
+            assert_eq!(store.ep_base_url.get(), "http://127.0.0.1:3425/v1");
+            assert!(store.ep_allow_http.get());
+            assert!(store.ep_api_key.get().is_empty());
+
+            store.dismiss_top();
+            assert!(!store.endpoint_editor_open.get());
+            assert_eq!(store.route.get(), Route::Settings);
+
+            store.dismiss_top();
+            assert_eq!(store.route.get(), Route::Chat);
+
+            store.open_new_endpoint();
+            assert!(store.endpoint_editor_open.get());
+            assert!(store.endpoint_editing_id.get().is_none());
+            assert!(store.ep_label.get().is_empty());
+            assert!(!store.ep_allow_http.get());
         });
     }
 }

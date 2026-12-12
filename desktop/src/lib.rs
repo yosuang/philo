@@ -1,6 +1,7 @@
 pub mod client;
 pub mod model;
 mod pages;
+mod settings;
 mod shell;
 pub mod store;
 mod ui;

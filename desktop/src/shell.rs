@@ -4,11 +4,11 @@ use nsh_core::prelude::*;
 
 use crate::model::{Agent, HandTask, MemoryFile, ScoredMemoryChunk, Timer, ToolActivitySummary};
 use crate::pages;
+use crate::settings;
 use crate::store::{Route, Store};
 use crate::ui;
 
 const SIDEBAR: f32 = 260.0;
-const RAIL: f32 = 68.0;
 const DETAILS: f32 = 308.0;
 const NARROW_WITH_DETAILS: f32 = 900.0;
 const MEMORY_LAYERS: [&str; 4] = ["working", "semantic", "episodic", "procedural"];
@@ -16,46 +16,60 @@ const MEMORY_LAYERS: [&str; 4] = ["working", "semantic", "episodic", "procedural
 pub fn shell(store: Store) -> impl IntoElement {
     view()
         .flex_1()
-        .flex_row()
         .overflow_hidden()
         .bg(move || theme().background)
         .text_color(move || theme().foreground)
-        .child(sidebar(store))
-        .child(pages::column(store))
-        .child(details(store))
+        .child(
+            when(
+                move || store.route.get() == Route::Settings,
+                move || settings::window_shell(store),
+            )
+            .otherwise(move || {
+                view()
+                    .flex_1()
+                    .flex_row()
+                    .overflow_hidden()
+                    .child(sidebar(store))
+                    .child(pages::column(store))
+                    .child(details(store))
+            }),
+        )
 }
 
 fn bar_height() -> Points {
-    let top = title_bar().top.0;
-    px(top.max(52.0))
+    px(52.0)
 }
 
-fn sidebar_is_rail(store: Store) -> bool {
+pub(crate) fn sidebar_hidden(store: Store) -> bool {
     if store.sidebar_collapsed.get() {
         return true;
     }
     store.details_open.get() && try_os().is_some() && window().width.0 < NARROW_WITH_DETAILS
 }
 
+pub(crate) fn reveal_sidebar(store: Store) {
+    if store.sidebar_collapsed.get() {
+        store.sidebar_collapsed.set(false);
+    } else if store.details_open.get() {
+        store.close_details();
+    }
+}
+
 fn sidebar(store: Store) -> impl IntoElement {
-    view()
-        .w(move || {
-            if sidebar_is_rail(store) {
-                px(RAIL)
-            } else {
-                px(SIDEBAR)
-            }
-        })
-        .flex_shrink_0()
-        .h_full()
-        .overflow_hidden()
-        .bg(move || theme().sidebar)
-        .border_r(px(0.5))
-        .border_color(move || theme().sidebar_border)
-        .child(
-            when(move || sidebar_is_rail(store), move || rail(store))
-                .otherwise(move || expanded(store)),
-        )
+    when(
+        move || !sidebar_hidden(store),
+        move || {
+            view()
+                .w(px(SIDEBAR))
+                .flex_shrink_0()
+                .h_full()
+                .overflow_hidden()
+                .bg(move || theme().sidebar)
+                .border_r(px(0.5))
+                .border_color(move || theme().sidebar_border)
+                .child(expanded(store))
+        },
+    )
 }
 
 fn expanded(store: Store) -> impl IntoElement {
@@ -69,103 +83,6 @@ fn expanded(store: Store) -> impl IntoElement {
         ))
         .child(agent_scroll(store))
         .child(connection_row(store))
-}
-
-fn rail(store: Store) -> impl IntoElement {
-    view()
-        .flex_1()
-        .min_h(px(0.0))
-        .items_center()
-        .gap(px(6.0))
-        .child(view().w_full().h(move || bar_height()).window_drag(true))
-        .child(ui::icon_button(
-            store,
-            "Search",
-            "search",
-            ui::Circle::Surface,
-            || true,
-            move || store.reveal_search(),
-        ))
-        .child(ui::icon_button(
-            store,
-            "New bot",
-            "plus",
-            ui::Circle::Surface,
-            || true,
-            move || store.open_new_agent(),
-        ))
-        .child(
-            scroll().flex_1().min_h(px(0.0)).w_full().child(
-                view()
-                    .w_full()
-                    .items_center()
-                    .gap(px(6.0))
-                    .py(px(10.0))
-                    .child(each(
-                        move || store.visible_agents(),
-                        |agent| agent.id.clone(),
-                        move |agent, _| {
-                            let id = agent.with(|item| item.id.clone());
-                            let shape = agent.with(Agent::shape);
-                            button()
-                                .accessibility_label(move || {
-                                    Some(SharedString::from(agent.with(|item| item.name.clone())))
-                                })
-                                .rounded(px(14.0))
-                                .p(px(4.0))
-                                .cursor_pointer()
-                                .transition_colors()
-                                .border(px(0.5))
-                                .border_color(move || {
-                                    let selected = store.selected_agent.get();
-                                    let active =
-                                        agent.with(|item| Some(&item.id) == selected.as_ref());
-                                    if active {
-                                        theme().sidebar_border
-                                    } else {
-                                        rgba(0x00000000).into()
-                                    }
-                                })
-                                .bg(move || {
-                                    let selected = store.selected_agent.get();
-                                    let active =
-                                        agent.with(|item| Some(&item.id) == selected.as_ref());
-                                    if active {
-                                        theme().sidebar_accent
-                                    } else {
-                                        rgba(0x00000000).into()
-                                    }
-                                })
-                                .hover(|style| style.bg(move || theme().sidebar_accent))
-                                .focus(|style| {
-                                    style
-                                        .outline(px(1.5))
-                                        .outline_color(move || theme().ring)
-                                })
-                                .on_press(move || store.select_agent(id.clone()))
-                                .child(bot_avatar_with_presence(store, agent, shape, 34.0))
-                        },
-                    )),
-            ),
-        )
-        .child(
-            view()
-                .w_full()
-                .items_center()
-                .gap(px(6.0))
-                .py(px(10.0))
-                .border_t(px(0.5))
-                .border_color(move || theme().sidebar_border)
-                .child(settings_gear_trigger(store, true))
-                .child(ui::icon_button(
-                    store,
-                    "Expand sidebar",
-                    "sidebar",
-                    ui::Circle::Bare,
-                    || true,
-                    move || store.toggle_sidebar(),
-                )),
-        )
 }
 
 fn sidebar_header(store: Store) -> impl IntoElement {
@@ -378,7 +295,7 @@ fn agent_row(store: Store, agent: ReadSignal<Agent>) -> impl IntoElement {
         )
 }
 
-fn settings_gear_trigger(store: Store, compact: bool) -> impl IntoElement {
+fn settings_gear_trigger(store: Store) -> impl IntoElement {
     let toggle_settings = move || {
         if store.route.get() == Route::Settings {
             store.open_chat();
@@ -415,7 +332,7 @@ fn settings_gear_trigger(store: Store, compact: bool) -> impl IntoElement {
         )
         .child(
             when(
-                move || !compact && !store.is_connected(),
+                move || !store.is_connected(),
                 move || {
                     button()
                         .accessibility_label("Settings (Offline)")
@@ -475,18 +392,6 @@ fn settings_gear_trigger(store: Store, compact: bool) -> impl IntoElement {
                     })
                     .on_press(toggle_settings)
                     .child(ui::glyph_muted(store, "gear", 16.0))
-                    .child(when(
-                        move || compact && !store.is_connected(),
-                        || {
-                            view()
-                                .absolute()
-                                .right(px(3.0))
-                                .top(px(3.0))
-                                .size(px(7.0))
-                                .rounded_full()
-                                .bg(rgb(0xd97706))
-                        },
-                    ))
             }),
         )
 }
@@ -496,19 +401,10 @@ fn connection_row(store: Store) -> impl IntoElement {
         .h(px(48.0))
         .flex_row()
         .items_center()
-        .justify_between()
         .px(px(10.0))
         .border_t(px(0.5))
         .border_color(move || theme().sidebar_border)
-        .child(settings_gear_trigger(store, false))
-        .child(ui::icon_button(
-            store,
-            "Collapse sidebar",
-            "sidebar",
-            ui::Circle::Bare,
-            || true,
-            move || store.toggle_sidebar(),
-        ))
+        .child(settings_gear_trigger(store))
 }
 
 fn details(store: Store) -> impl IntoElement {

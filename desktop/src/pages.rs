@@ -3,19 +3,11 @@ use nsh_base::{button, input, theme};
 use nsh_core::element::desktop::title_bar;
 use nsh_core::prelude::*;
 
-use crate::model::{
-    Approval, DiscoveredModel, Message, ModelEndpoint, SUPPORTED_DIALECTS, ThreadEntry,
-};
-use crate::store::{
-    AppearanceChoice, Route, StarterPrompt, Store, starter_cards, starter_chips,
-};
+use crate::model::{Approval, Message, ThreadEntry};
+use crate::shell;
+use crate::store::{Route, StarterPrompt, Store, starter_cards, starter_chips};
 use crate::ui;
 
-const APPEARANCES: [AppearanceChoice; 3] = [
-    AppearanceChoice::System,
-    AppearanceChoice::Light,
-    AppearanceChoice::Dark,
-];
 const CONTENT_MAX_W: f32 = 760.0;
 
 pub fn column(store: Store) -> impl IntoElement {
@@ -33,10 +25,6 @@ pub fn column(store: Store) -> impl IntoElement {
             move || agent_form_view(store),
         ))
         .child(when(
-            move || store.route.get() == Route::Settings,
-            move || settings_view(store),
-        ))
-        .child(when(
             move || store.route.get() == Route::Chat,
             move || {
                 view()
@@ -50,10 +38,7 @@ pub fn column(store: Store) -> impl IntoElement {
 
 fn header(store: Store) -> impl IntoElement {
     view()
-        .h(move || {
-            let top = title_bar().top.0;
-            px(top.max(52.0))
-        })
+        .h(px(52.0))
         .flex_shrink_0()
         .flex_row()
         .items_center()
@@ -61,39 +46,82 @@ fn header(store: Store) -> impl IntoElement {
         .px(px(14.0))
         .pr(move || title_bar().right + px(14.0))
         .window_drag(true)
-        .child(view().flex_1().window_drag(true))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .window_drag(true)
+                .child(when(
+                    move || shell::sidebar_hidden(store),
+                    move || {
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.0))
+                            .pl(move || title_bar().left)
+                            .child(ui::icon_button(
+                                store,
+                                "Show sidebar",
+                                "sidebar",
+                                ui::Circle::Bare,
+                                || true,
+                                move || shell::reveal_sidebar(store),
+                            ))
+                            .child(ui::icon_button(
+                                store,
+                                "New bot",
+                                "plus",
+                                ui::Circle::Bare,
+                                || true,
+                                move || store.open_new_agent(),
+                            ))
+                    },
+                )),
+        )
         .child(bot_pill(store))
-        .child(view().flex_1().window_drag(true))
-        .child(when(
-            move || {
-                store.route.get() == Route::Chat && store.selected_agent.get().is_some()
-            },
-            move || {
-                ui::icon_button(
-                    store,
-                    "Edit bot",
-                    "edit",
-                    ui::Circle::Bare,
-                    || true,
-                    move || store.open_edit_agent(),
-                )
-            },
-        ))
-        .child(when(
-            move || {
-                store.route.get() == Route::Chat && store.selected_agent.get().is_some()
-            },
-            move || {
-                ui::icon_button(
-                    store,
-                    "Bot details",
-                    "panel",
-                    ui::Circle::Bare,
-                    || true,
-                    move || store.toggle_details(),
-                )
-            },
-        ))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .gap(px(6.0))
+                .window_drag(true)
+                .child(when(
+                    move || {
+                        store.route.get() == Route::Chat && store.selected_agent.get().is_some()
+                    },
+                    move || {
+                        ui::icon_button(
+                            store,
+                            "Edit bot",
+                            "edit",
+                            ui::Circle::Bare,
+                            || true,
+                            move || store.open_edit_agent(),
+                        )
+                    },
+                ))
+                .child(when(
+                    move || {
+                        store.route.get() == Route::Chat && store.selected_agent.get().is_some()
+                    },
+                    move || {
+                        ui::icon_button(
+                            store,
+                            "Bot details",
+                            "panel",
+                            ui::Circle::Bare,
+                            || true,
+                            move || store.toggle_details(),
+                        )
+                    },
+                )),
+        )
 }
 
 fn bot_pill(store: Store) -> impl IntoElement {
@@ -347,480 +375,6 @@ fn agent_form_view(store: Store) -> impl IntoElement {
                         )),
                 ),
         )
-}
-
-fn settings_view(store: Store) -> impl IntoElement {
-    scroll()
-        .flex_1()
-        .min_h(px(0.0))
-        .child(
-            view()
-                .w_full()
-                .max_w(px(660.0))
-                .self_center()
-                .p(px(24.0))
-                .gap(px(16.0))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .child(
-                            text("Settings")
-                                .flex_1()
-                                .text_size(px(21.0))
-                                .font_weight(FontWeight::SEMIBOLD),
-                        )
-                        .child(ui::text_button(
-                            "Back to chat",
-                            false,
-                            || true,
-                            move || store.open_chat(),
-                        )),
-                )
-                .child(server_connection_card(store))
-                .child(role_binding_card(store))
-                .child(endpoints_card(store)),
-        )
-}
-
-fn server_connection_card(store: Store) -> impl IntoElement {
-    settings_card()
-        .gap(px(11.0))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .child(ui::status_dot(move || store.connection_badge()))
-                .child(
-                    text(move || {
-                        let driver = store
-                            .health
-                            .get()
-                            .map(|h| h.driver)
-                            .filter(|d| !d.is_empty())
-                            .unwrap_or_else(|| "no driver".to_owned());
-                        format!("{} ({driver})", store.connection_badge())
-                    })
-                    .flex_1()
-                    .text_size(px(14.5))
-                    .font_weight(FontWeight::SEMIBOLD),
-                )
-                .child(ui::quiet(move || store.socket_label.get())),
-        )
-        .child(
-            view()
-                .gap(px(5.0))
-                .child(ui::section_label("Server URL"))
-                .child(
-                    ui::field("https://api.philo.sh or http://127.0.0.1:8080")
-                        .test_id("server-url")
-                        .value(move || store.server_draft.get())
-                        .on_change(move |v: &str| store.server_draft.set(v.to_owned()))
-                        .on_submit(move |_: &str| store.save_connection()),
-                ),
-        )
-        .child(
-            view()
-                .gap(px(5.0))
-                .child(ui::section_label("Bearer token (kept in memory only)"))
-                .child(
-                    ui::field("PHILO_ACTOR_TOKEN")
-                        .masked(true)
-                        .test_id("bearer-token")
-                        .value(move || store.token_draft.get())
-                        .on_change(move |v: &str| store.token_draft.set(v.to_owned()))
-                        .on_submit(move |_: &str| store.save_connection()),
-                ),
-        )
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(8.0))
-                .child(ui::text_button(
-                    "Connect",
-                    true,
-                    || true,
-                    move || store.save_connection(),
-                ))
-                .child(ui::text_button(
-                    "Disconnect",
-                    false,
-                    || true,
-                    move || store.disconnect_and_clear_token(),
-                )),
-        )
-        .child(
-            view()
-                .pt(px(10.0))
-                .border_t(px(0.5))
-                .border_color(move || theme().border)
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(
-                    view()
-                        .gap(px(1.0))
-                        .child(
-                            text("Appearance")
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::MEDIUM),
-                        )
-                        .child(ui::quiet("Follow system, Light, or Dark")),
-                )
-                .child(appearance_segmented(store)),
-        )
-}
-
-fn appearance_segmented(store: Store) -> impl IntoElement {
-    view()
-        .flex_row()
-        .p(px(2.5))
-        .gap(px(2.0))
-        .rounded(px(10.0))
-        .border(px(0.5))
-        .border_color(move || theme().border)
-        .bg(move || theme().muted)
-        .children(APPEARANCES.into_iter().map(|choice| {
-            button()
-                .accessibility_label(choice.label())
-                .px(px(11.0))
-                .py(px(5.0))
-                .rounded(px(7.5))
-                .cursor_pointer()
-                .transition_colors()
-                .border(px(0.5))
-                .border_color(move || {
-                    if store.appearance.get() == choice {
-                        theme().border
-                    } else {
-                        rgba(0x00000000).into()
-                    }
-                })
-                .bg(move || {
-                    if store.appearance.get() == choice {
-                        theme().card
-                    } else {
-                        rgba(0x00000000).into()
-                    }
-                })
-                .shadow_sm()
-                .style_when(
-                    move || store.appearance.get() != choice,
-                    |style| style.shadow_none(),
-                )
-                .on_press(move || store.set_appearance(choice))
-                .child(
-                    text(choice.label())
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || {
-                            if store.appearance.get() == choice {
-                                theme().foreground
-                            } else {
-                                theme().muted_foreground
-                            }
-                        }),
-                )
-        }))
-}
-
-fn role_binding_card(store: Store) -> impl IntoElement {
-    settings_card()
-        .gap(px(10.0))
-        .child(
-            text("Primary brain role (brain.primary)")
-                .text_size(px(14.5))
-                .font_weight(FontWeight::SEMIBOLD),
-        )
-        .child(ui::quiet(move || match store.primary_binding() {
-            Some(binding) => format!(
-                "Active binding: {} / {}",
-                binding.endpoint_id, binding.model_id
-            ),
-            None => "No brain.primary binding set yet.".to_owned(),
-        }))
-        .child(
-            view()
-                .flex_row()
-                .gap(px(8.0))
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .gap(px(4.0))
-                        .child(ui::section_label("Endpoint ID"))
-                        .child(
-                            ui::field("Endpoint ID")
-                                .value(move || store.binding_endpoint_id.get())
-                                .on_change(move |v: &str| {
-                                    store.binding_endpoint_id.set(v.to_owned())
-                                }),
-                        ),
-                )
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .gap(px(4.0))
-                        .child(ui::section_label("Model ID"))
-                        .child(
-                            ui::field("Model ID")
-                                .value(move || store.binding_model_id.get())
-                                .on_change(move |v: &str| {
-                                    store.binding_model_id.set(v.to_owned())
-                                }),
-                        ),
-                ),
-        )
-        .child(
-            view().flex_row().child(ui::text_button(
-                "Save brain.primary",
-                false,
-                || true,
-                move || store.save_primary_binding(),
-            )),
-        )
-}
-
-fn endpoints_card(store: Store) -> impl IntoElement {
-    settings_card()
-        .gap(px(12.0))
-        .child(
-            text("Model endpoints")
-                .text_size(px(14.5))
-                .font_weight(FontWeight::SEMIBOLD),
-        )
-        .child(ui::quiet(
-            "Configure standard Anthropic Messages, OpenAI Responses, or OpenAI Chat endpoints.",
-        ))
-        .child(
-            when(
-                move || store.endpoints.with(Vec::is_empty),
-                || ui::quiet("No model endpoints configured on this server yet."),
-            )
-            .otherwise(move || {
-                view().gap(px(8.0)).child(each(
-                    move || store.endpoints.get(),
-                    |ep| ep.id.clone(),
-                    move |ep, _| endpoint_row(store, ep),
-                ))
-            }),
-        )
-        .child(
-            view()
-                .pt(px(10.0))
-                .border_t(px(0.5))
-                .border_color(move || theme().border)
-                .gap(px(8.0))
-                .child(ui::section_label("Add or update endpoint"))
-                .child(
-                    view()
-                        .flex_row()
-                        .gap(px(8.0))
-                        .child(
-                            view()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .gap(px(4.0))
-                                .child(ui::quiet("Label"))
-                                .child(
-                                    ui::field("Anthropic API, OpenAI API, Local Server")
-                                        .value(move || store.ep_label.get())
-                                        .on_change(move |v: &str| {
-                                            store.ep_label.set(v.to_owned())
-                                        }),
-                                ),
-                        )
-                        .child(
-                            view()
-                                .w(px(180.0))
-                                .gap(px(4.0))
-                                .child(ui::quiet("Endpoint ID (optional)"))
-                                .child(
-                                    ui::field("auto-generated")
-                                        .value(move || store.ep_id.get())
-                                        .on_change(move |v: &str| store.ep_id.set(v.to_owned())),
-                                ),
-                        ),
-                )
-                .child(ui::section_label("Dialect"))
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(px(6.0))
-                        .children(SUPPORTED_DIALECTS.into_iter().map(|dialect| {
-                            ui::pill_choice(
-                                dialect,
-                                move || store.ep_dialect.get() == dialect,
-                                move || store.ep_dialect.set(dialect.to_owned()),
-                            )
-                        })),
-                )
-                .child(
-                    view()
-                        .gap(px(4.0))
-                        .child(ui::quiet("Base URL"))
-                        .child(
-                            ui::field("https://api.openai.com/v1")
-                                .value(move || store.ep_base_url.get())
-                                .on_change(move |v: &str| store.ep_base_url.set(v.to_owned())),
-                        ),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .gap(px(8.0))
-                        .child(
-                            view()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .gap(px(4.0))
-                                .child(ui::quiet(
-                                    "API key (leave blank when updating to keep existing)",
-                                ))
-                                .child(
-                                    ui::field("Stored encrypted via /v1/secrets")
-                                        .masked(true)
-                                        .value(move || store.ep_api_key.get())
-                                        .on_change(move |v: &str| {
-                                            store.ep_api_key.set(v.to_owned())
-                                        }),
-                                ),
-                        )
-                        .child(
-                            view()
-                                .w(px(190.0))
-                                .gap(px(4.0))
-                                .child(ui::quiet("Session header (optional)"))
-                                .child(
-                                    ui::field("X-Session-Id")
-                                        .value(move || store.ep_session_header.get())
-                                        .on_change(move |v: &str| {
-                                            store.ep_session_header.set(v.to_owned())
-                                        }),
-                                ),
-                        ),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.0))
-                        .pt(px(2.0))
-                        .child(ui::pill_choice(
-                            "Allow plain HTTP (local endpoints)",
-                            move || store.ep_allow_http.get(),
-                            move || store.ep_allow_http.update(|v| *v = !*v),
-                        ))
-                        .child(view().flex_1())
-                        .child(ui::text_button(
-                            "Save endpoint",
-                            true,
-                            || true,
-                            move || store.save_model_endpoint(),
-                        )),
-                ),
-        )
-}
-
-fn endpoint_row(store: Store, ep: ReadSignal<ModelEndpoint>) -> impl IntoElement {
-    let ep_id = ep.with(|e| e.id.clone());
-    let discover_id = ep_id.clone();
-    let delete_id = ep_id.clone();
-    let models_id = ep_id.clone();
-    let bind_ep_id = ep_id;
-    view()
-        .p(px(11.0))
-        .rounded(px(12.0))
-        .border(px(0.5))
-        .border_color(move || theme().border)
-        .bg(move || theme().muted)
-        .gap(px(8.0))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(
-                            text(move || ep.with(|e| format!("{} ({})", e.label, e.id)))
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .number_of_lines(1),
-                        )
-                        .child(ui::quiet(move || {
-                            ep.with(|e| format!("{} · {}", e.dialect, e.base_url))
-                        })),
-                )
-                .child(ui::text_button(
-                    "Discover models",
-                    false,
-                    || true,
-                    move || store.discover_endpoint_models(discover_id.clone()),
-                ))
-                .child(ui::icon_button(
-                    store,
-                    "Delete endpoint",
-                    "trash",
-                    ui::Circle::Bare,
-                    || true,
-                    move || store.remove_model_endpoint(delete_id.clone()),
-                )),
-        )
-        .child(when(
-            move || {
-                store
-                    .discovered_models
-                    .with(|map| map.get(&models_id).is_some_and(|list| !list.is_empty()))
-            },
-            {
-                let lookup_id = bind_ep_id.clone();
-                move || {
-                    let row_ep = bind_ep_id.clone();
-                    let list_ep = lookup_id.clone();
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(px(6.0))
-                        .child(each(
-                            move || {
-                                store
-                                    .discovered_models
-                                    .with(|map| map.get(&list_ep).cloned().unwrap_or_default())
-                            },
-                            |m| m.id.clone(),
-                            move |m: ReadSignal<DiscoveredModel>, _| {
-                                let target_ep = row_ep.clone();
-                                let active_ep = row_ep.clone();
-                                let model_id = m.with(|item| item.id.clone());
-                                let active_model = model_id.clone();
-                                let label = m.with(|item| item.label().to_owned());
-                                ui::pill_choice(
-                                    label,
-                                    move || {
-                                        store.primary_binding().is_some_and(|b| {
-                                            b.endpoint_id == active_ep
-                                                && b.model_id == active_model
-                                        })
-                                    },
-                                    move || {
-                                        store.bind_primary_role(
-                                            target_ep.clone(),
-                                            model_id.clone(),
-                                        )
-                                    },
-                                )
-                            },
-                        ))
-                }
-            },
-        ))
 }
 
 fn chat_transcript_view(store: Store) -> impl IntoElement {
