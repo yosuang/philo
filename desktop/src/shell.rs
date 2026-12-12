@@ -8,8 +8,9 @@ use crate::store::Store;
 use crate::ui;
 
 const SIDEBAR: f32 = 276.0;
-const RAIL: f32 = 76.0;
+const RAIL: f32 = 88.0;
 const DETAILS: f32 = 300.0;
+const NARROW_WITH_DETAILS: f32 = 900.0;
 const MEMORY_LAYERS: [&str; 4] = ["working", "semantic", "episodic", "procedural"];
 
 pub fn shell(store: Store) -> impl IntoElement {
@@ -29,10 +30,17 @@ fn bar_height() -> Points {
     px(top.max(52.0))
 }
 
+fn sidebar_is_rail(store: Store) -> bool {
+    if store.sidebar_collapsed.get() {
+        return true;
+    }
+    store.details_open.get() && try_os().is_some() && window().width.0 < NARROW_WITH_DETAILS
+}
+
 fn sidebar(store: Store) -> impl IntoElement {
     view()
         .w(move || {
-            if store.sidebar_collapsed.get() {
+            if sidebar_is_rail(store) {
                 px(RAIL)
             } else {
                 px(SIDEBAR)
@@ -45,7 +53,7 @@ fn sidebar(store: Store) -> impl IntoElement {
         .border_r_1()
         .border_color(move || theme().sidebar_border)
         .child(
-            when(move || store.sidebar_collapsed.get(), move || rail(store))
+            when(move || sidebar_is_rail(store), move || rail(store))
                 .otherwise(move || expanded(store)),
         )
 }
@@ -68,8 +76,8 @@ fn rail(store: Store) -> impl IntoElement {
         .flex_1()
         .min_h(px(0.0))
         .items_center()
-        .pt(move || title_bar().top + px(6.0))
         .gap(px(8.0))
+        .child(view().w_full().h(move || bar_height()).window_drag(true))
         .child(ui::icon_button(
             store,
             "Search",
@@ -99,9 +107,10 @@ fn rail(store: Store) -> impl IntoElement {
                         move |agent, _| {
                             let id = agent.with(|item| item.id.clone());
                             let shape = agent.with(Agent::shape);
-                            let name = agent.with(|item| item.name.clone());
                             button()
-                                .accessibility_label(name)
+                                .accessibility_label(move || {
+                                    Some(SharedString::from(agent.with(|item| item.name.clone())))
+                                })
                                 .rounded(px(18.0))
                                 .p(px(2.0))
                                 .cursor_pointer()
@@ -254,6 +263,9 @@ fn agent_row(store: Store, agent: ReadSignal<Agent>) -> impl IntoElement {
     let summary_id = id.clone();
     let shape = agent.with(Agent::shape);
     button()
+        .accessibility_label(move || {
+            Some(SharedString::from(agent.with(|item| item.name.clone())))
+        })
         .w_full()
         .flex_row()
         .items_center()
@@ -352,39 +364,37 @@ fn connection_row(store: Store) -> impl IntoElement {
 }
 
 fn details(store: Store) -> impl IntoElement {
-    view()
-        .w(move || {
-            if store.details_open.get() {
-                px(DETAILS)
-            } else {
-                px(0.0)
-            }
-        })
-        .flex_shrink_0()
-        .h_full()
-        .overflow_hidden()
-        .bg(move || theme().background)
-        .border_l_1()
-        .border_color(move || theme().border)
-        .style_when(move || !store.details_open.get(), |style| style.hidden())
-        .child(details_bar(store))
-        .child(
-            scroll().flex_1().min_h(px(0.0)).child(
-                view()
-                    .px(px(16.0))
-                    .pb(px(24.0))
-                    .gap(px(14.0))
-                    .child(identity(store))
-                    .child(tabs(store))
-                    .child(
-                        when(
-                            move || store.memory_tab.get(),
-                            move || memory_and_timers_tab(store),
-                        )
-                        .otherwise(move || activity_tab(store)),
+    when(
+        move || store.details_open.get(),
+        move || {
+            view()
+                .w(px(DETAILS))
+                .flex_shrink_0()
+                .h_full()
+                .overflow_hidden()
+                .bg(move || theme().background)
+                .border_l_1()
+                .border_color(move || theme().border)
+                .child(details_bar(store))
+                .child(
+                    scroll().flex_1().min_h(px(0.0)).child(
+                        view()
+                            .px(px(16.0))
+                            .pb(px(24.0))
+                            .gap(px(14.0))
+                            .child(identity(store))
+                            .child(tabs(store))
+                            .child(
+                                when(
+                                    move || store.memory_tab.get(),
+                                    move || memory_and_timers_tab(store),
+                                )
+                                .otherwise(move || activity_tab(store)),
+                            ),
                     ),
-            ),
-        )
+                )
+        },
+    )
 }
 
 fn details_bar(store: Store) -> impl IntoElement {
@@ -440,19 +450,37 @@ fn identity(store: Store) -> impl IntoElement {
                                 .unwrap_or_default()
                         },
                         |taint| taint.clone(),
-                        |taint, _| {
+                        move |taint, _| {
                             view()
                                 .px(px(8.0))
                                 .py(px(2.0))
                                 .rounded(px(10.0))
-                                .bg(rgb(0xfff1f2))
+                                .bg(move || {
+                                    if ui::is_dark(store) {
+                                        rgb(0x4c0519)
+                                    } else {
+                                        rgb(0xfff1f2)
+                                    }
+                                })
                                 .border_1()
-                                .border_color(rgb(0xfecdd3))
+                                .border_color(move || {
+                                    if ui::is_dark(store) {
+                                        rgb(0x881337)
+                                    } else {
+                                        rgb(0xfecdd3)
+                                    }
+                                })
                                 .child(
                                     text(move || format!("taint: {}", taint.get()))
                                         .text_size(px(11.0))
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(0xbe123c)),
+                                        .text_color(move || {
+                                            if ui::is_dark(store) {
+                                                rgb(0xfda4af)
+                                            } else {
+                                                rgb(0xbe123c)
+                                            }
+                                        }),
                                 )
                         },
                     ))
@@ -480,7 +508,11 @@ fn tab_button(store: Store, label: &'static str, memory_on: bool) -> impl IntoEl
         .cursor_pointer()
         .bg(move || {
             if store.memory_tab.get() == memory_on {
-                theme().card
+                if ui::is_dark(store) {
+                    theme().accent
+                } else {
+                    theme().card
+                }
             } else {
                 theme().muted
             }
@@ -625,6 +657,7 @@ fn hand_task_row(store: Store, task: ReadSignal<HandTask>) -> impl IntoElement {
                     },
                     move || {
                         text(move || task.with(|t| t.result_json.clone()))
+                            .select_text()
                             .text_size(px(11.0))
                             .text_color(move || theme().foreground)
                     },
@@ -660,9 +693,12 @@ fn trajectory_row(store: Store, row: ReadSignal<ToolActivitySummary>) -> impl In
     let press_key = key.clone();
     let check_key = key.clone();
     let chevron_key = key;
-    let is_thinking = row.with(|item| item.kind == "thinking");
-    let is_err = row.with(|item| item.is_error);
     button()
+        .accessibility_label(move || {
+            Some(SharedString::from(
+                row.with(|item| format!("{} ({})", item.title, item.status)),
+            ))
+        })
         .w_full()
         .py(px(6.0))
         .px(px(4.0))
@@ -680,16 +716,23 @@ fn trajectory_row(store: Store, row: ReadSignal<ToolActivitySummary>) -> impl In
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
-                        .child(ui::tinted(
-                            if is_thinking { "sparkle" } else { "check" },
-                            if is_err {
-                                "#be123c"
-                            } else if is_thinking {
-                                "#f93598"
-                            } else {
-                                "#2f9d78"
-                            },
-                        ))
+                        .child(ui::tinted_live(move || {
+                            row.with(|item| {
+                                let icon = if item.kind == "thinking" {
+                                    "sparkle"
+                                } else {
+                                    "check"
+                                };
+                                let color = if item.is_error {
+                                    "#be123c"
+                                } else if item.kind == "thinking" {
+                                    "#f93598"
+                                } else {
+                                    "#2f9d78"
+                                };
+                                (icon, color)
+                            })
+                        }))
                         .child(
                             view()
                                 .flex_1()
@@ -724,6 +767,7 @@ fn trajectory_row(store: Store, row: ReadSignal<ToolActivitySummary>) -> impl In
                             .bg(move || theme().muted)
                             .child(
                                 text(move || row.with(|item| item.detail.clone()))
+                                    .select_text()
                                     .text_size(px(11.0))
                                     .text_color(move || theme().foreground),
                             )
@@ -983,6 +1027,7 @@ fn memory_file_row(store: Store, file: ReadSignal<MemoryFile>) -> impl IntoEleme
                             .bg(move || theme().muted)
                             .child(
                                 text(move || file.with(|f| f.content.clone()))
+                                    .select_text()
                                     .text_size(px(11.0))
                                     .text_color(move || theme().foreground),
                             )

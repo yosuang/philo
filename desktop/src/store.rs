@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use nsh_core::platform::Appearance;
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
-use tokio::sync::Mutex;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::{Mutex, Notify};
 
 use crate::client::{self, WsCmd, WsEvent};
 use crate::model::{
@@ -217,6 +217,7 @@ pub struct Store {
     pub current_session: Signal<Option<Session>>,
     pub messages: Signal<Vec<Message>>,
     pub approvals: Signal<Vec<Approval>>,
+    thread_entries: Memo<Vec<ThreadEntry>>,
     pub hand_tasks: Signal<Vec<HandTask>>,
     pub timers: Signal<Vec<Timer>>,
     pub memories: Signal<Vec<MemoryFile>>,
@@ -269,6 +270,7 @@ pub struct Store {
     read_attempt: Signal<u32>,
     resume_lock: Stored<Arc<Mutex<()>>>,
     catchup_lock: Stored<Arc<Mutex<()>>>,
+    socket_wake: Stored<Arc<Notify>>,
     ws_out: Stored<Option<UnboundedSender<WsCmd>>>,
     live_gate: Stored<Arc<std::sync::Mutex<LiveGate>>>,
     submit_serial: Signal<u64>,
@@ -293,6 +295,14 @@ impl Store {
         } else {
             (None, None, None, None)
         };
+        let messages = signal(Vec::new());
+        let approvals = signal(Vec::new());
+        let thread_entries = computed(move || {
+            let entries = messages.with(|msgs| {
+                approvals.with(|apps| build_thread_entries(msgs, apps))
+            });
+            entries.into_iter().rev().collect()
+        });
         Self {
             server_url: signal(normalized.clone()),
             auth_token: signal(clean_token.clone()),
@@ -314,8 +324,9 @@ impl Store {
             selected_agent: signal(None),
             selected_session: signal(None),
             current_session: signal(None),
-            messages: signal(Vec::new()),
-            approvals: signal(Vec::new()),
+            messages,
+            approvals,
+            thread_entries,
             hand_tasks: signal(Vec::new()),
             timers: signal(Vec::new()),
             memories: signal(Vec::new()),
@@ -368,6 +379,7 @@ impl Store {
             read_attempt: signal(0),
             resume_lock: stored(Arc::new(Mutex::new(()))),
             catchup_lock: stored(Arc::new(Mutex::new(()))),
+            socket_wake: stored(Arc::new(Notify::new())),
             ws_out: stored(None),
             live_gate: stored(Arc::new(std::sync::Mutex::new(LiveGate {
                 buffering: false,
@@ -489,9 +501,6 @@ impl Store {
     }
 
     pub fn take_search_focus(self) -> bool {
-        if self.route.get() != Route::Chat {
-            return false;
-        }
         self.search_focus.with(|flag| {
             if !*flag {
                 return false;
@@ -541,25 +550,18 @@ impl Store {
         let Some(field) = self.composer else {
             return;
         };
-        if field.node().is_some() {
-            set_timeout(Duration::from_millis(16), move || {
-                if self.route.get() == Route::Chat {
-                    field.focus();
-                }
-            });
-            return;
-        }
-        for step in 1_u64..=60 {
-            set_timeout(Duration::from_millis(24 * step), move || {
-                if self.route.get() != Route::Chat
-                    || self.search_open.get()
-                    || field.node().is_none()
-                {
+        go(async move {
+            for _ in 0..40 {
+                timer(Duration::from_millis(24)).await;
+                if self.route.get() != Route::Chat || self.search_open.get() {
                     return;
                 }
-                field.focus();
-            });
-        }
+                if field.node().is_some() {
+                    field.focus();
+                    return;
+                }
+            }
+        });
     }
 
     pub fn show_newest(self, animated: bool) {
@@ -581,6 +583,9 @@ impl Store {
     }
 
     pub fn open_settings(self) {
+        if try_os().is_some() {
+            dismiss_keyboard();
+        }
         self.server_draft.set(self.server_url.get());
         self.token_draft.set(self.auth_token.get());
         self.action_error.set(None);
@@ -608,6 +613,7 @@ impl Store {
         self.open_generation.update(|g| *g += 1);
 
         self.socket_held.set(false);
+        self.wake_socket_supervisor();
         self.live_subscribed.set(String::new());
         self.read_unsubscribed.set(false);
         self.subscribe_failed.set(false);
@@ -664,6 +670,23 @@ impl Store {
         self.token_draft.set(String::new());
         self.disconnect_events();
         self.health.set(None);
+        self.agents.set(Vec::new());
+        self.previews.set(HashMap::new());
+        self.endpoints.set(Vec::new());
+        self.discovered_models.set(HashMap::new());
+        self.role_bindings.set(Vec::new());
+        self.selected_agent.set(None);
+        self.selected_session.set(None);
+        self.current_session.set(None);
+        self.messages.set(Vec::new());
+        self.approvals.set(Vec::new());
+        self.hand_tasks.set(Vec::new());
+        self.timers.set(Vec::new());
+        self.memories.set(Vec::new());
+        self.memory_hits.set(Vec::new());
+        self.business_high_water.set(0);
+        self.rebuilt_from_snapshot.set(false);
+        self.sending.set(false);
         self.status_notice
             .set(Some("Disconnected and cleared bearer token from memory.".to_owned()));
     }
@@ -680,10 +703,15 @@ impl Store {
 
     pub fn reconnect_events(self) {
         self.socket_held.set(false);
+        self.wake_socket_supervisor();
         self.live_subscribed.set(String::new());
         self.ws_generation.update(|g| *g += 1);
         self.ws_out.replace(None);
         self.socket_label.set(LABEL_CONNECTING.to_owned());
+    }
+
+    fn wake_socket_supervisor(self) {
+        self.socket_wake.with(|notify| notify.notify_waiters());
     }
 
     pub fn refresh_all(self) {
@@ -761,6 +789,9 @@ impl Store {
     }
 
     pub fn refresh_status(self) {
+        if self.socket_held.get() {
+            return;
+        }
         let store = self;
         go(async move {
             let conn_gen = store.connection_generation.get();
@@ -896,26 +927,20 @@ impl Store {
     }
 
     pub fn inverted_thread_entries(self) -> Vec<ThreadEntry> {
-        let entries = self.messages.with(|msgs| {
-            self.approvals
-                .with(|apps| build_thread_entries(msgs, apps))
-        });
-        entries.into_iter().rev().collect()
+        self.thread_entries.get()
     }
 
     pub fn thread_count(self) -> usize {
-        self.inverted_thread_entries().len()
+        self.thread_entries.with(Vec::len)
     }
 
     pub fn thread_keys(self) -> Vec<String> {
-        self.inverted_thread_entries()
-            .into_iter()
-            .map(|entry| entry.key())
-            .collect()
+        self.thread_entries
+            .with(|entries| entries.iter().map(ThreadEntry::key).collect())
     }
 
     pub fn thread_entry_at(self, index: usize) -> Option<ThreadEntry> {
-        self.inverted_thread_entries().into_iter().nth(index)
+        self.thread_entries.with(|entries| entries.get(index).cloned())
     }
 
     pub fn shows_suggestions(self) -> bool {
@@ -1032,6 +1057,11 @@ impl Store {
         });
         self.action_error.set(None);
         self.route.set(Route::AgentForm);
+        if try_os().is_some()
+            && let Some(field) = self.name_field
+        {
+            set_timeout(Duration::from_millis(16), move || field.focus());
+        }
     }
 
     pub fn save_agent(self) {
@@ -1278,6 +1308,15 @@ impl Store {
         }
     }
 
+    pub fn existing_endpoint_secret_id(self, endpoint_id: &str) -> String {
+        self.endpoints.with(|list| {
+            list.iter()
+                .find(|ep| ep.id == endpoint_id)
+                .map(|ep| ep.api_key_secret_id.clone())
+                .unwrap_or_default()
+        })
+    }
+
     pub fn save_model_endpoint(self) {
         let store = self;
         go(async move {
@@ -1306,7 +1345,7 @@ impl Store {
         let token = self.auth_token.get();
         self.action_error.set(None);
 
-        let mut secret_id = String::new();
+        let mut secret_id = self.existing_endpoint_secret_id(&ep_id);
         if !api_key.is_empty() {
             secret_id = format!("ep-{ep_id}-key");
             if let Err(err) = client::put_secret(&url, &token, &secret_id, &api_key).await {
@@ -1338,10 +1377,12 @@ impl Store {
                 self.ep_base_url.set(String::new());
                 self.ep_api_key.set(String::new());
                 self.ep_session_header.set(String::new());
-                self.binding_endpoint_id.set(saved.id.clone());
                 self.status_notice
                     .set(Some(format!("Saved model endpoint {}.", saved.label)));
                 self.refresh_admin_async().await;
+                if self.same_connection(conn_gen) && self.primary_binding().is_none() {
+                    self.binding_endpoint_id.set(saved.id);
+                }
             }
             Err(err) => {
                 if self.same_connection(conn_gen) {
@@ -2309,7 +2350,8 @@ impl Store {
             loop {
                 while store.socket_held.get() {
                     store.socket_label.set(LABEL_DISCONNECTED.to_owned());
-                    timer(Duration::from_millis(50)).await;
+                    let wake = store.socket_wake.with(|notify| Arc::clone(notify));
+                    wake.notified().await;
                 }
                 let conn_gen = store.connection_generation.get();
                 let ws_gen = store.ws_generation.get();
@@ -2728,5 +2770,44 @@ mod tests {
             key1, next_key,
             "a subsequent identical message after completion must use a fresh Idempotency-Key"
         );
+    }
+
+    #[test]
+    fn disconnect_clears_session_data_and_endpoint_secret_is_preserved_on_update() {
+        with_store(|store| {
+            store.endpoints.set(vec![ModelEndpoint {
+                id: "magpie".to_owned(),
+                label: "Magpie".to_owned(),
+                api_key_secret_id: "ep-magpie-key".to_owned(),
+                ..ModelEndpoint::default()
+            }]);
+            assert_eq!(store.existing_endpoint_secret_id("magpie"), "ep-magpie-key");
+            assert_eq!(store.existing_endpoint_secret_id("other"), "");
+
+            store.agents.set(vec![Agent {
+                id: "a-1".to_owned(),
+                name: "Bot".to_owned(),
+                ..Agent::default()
+            }]);
+            store.selected_agent.set(Some("a-1".to_owned()));
+            store.selected_session.set(Some("s-1".to_owned()));
+            store.upsert_message(Message {
+                id: "m-1".to_owned(),
+                session_id: "s-1".to_owned(),
+                seq: 1,
+                role: "user".to_owned(),
+                status: "complete".to_owned(),
+                parts: vec![ContentPart::text("hello")],
+                ..Message::default()
+            });
+            assert_eq!(store.thread_count(), 1);
+
+            store.disconnect_and_clear_token();
+            assert!(store.auth_token.get().is_empty());
+            assert!(store.agents.get().is_empty());
+            assert!(store.messages.get().is_empty());
+            assert!(store.endpoints.get().is_empty());
+            assert_eq!(store.thread_count(), 0);
+        });
     }
 }

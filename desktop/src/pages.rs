@@ -26,10 +26,24 @@ pub fn column(store: Store) -> impl IntoElement {
         .bg(move || theme().background)
         .child(header(store))
         .child(notice_banner(store))
-        .child(agent_form_view(store))
-        .child(settings_view(store))
-        .child(chat_transcript_view(store))
-        .child(composer(store))
+        .child(when(
+            move || store.route.get() == Route::AgentForm,
+            move || agent_form_view(store),
+        ))
+        .child(when(
+            move || store.route.get() == Route::Settings,
+            move || settings_view(store),
+        ))
+        .child(when(
+            move || store.route.get() == Route::Chat,
+            move || {
+                view()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(chat_transcript_view(store))
+                    .child(composer(store))
+            },
+        ))
 }
 
 fn header(store: Store) -> impl IntoElement {
@@ -44,6 +58,8 @@ fn header(store: Store) -> impl IntoElement {
         .gap(px(8.0))
         .px(px(12.0))
         .pr(move || title_bar().right + px(12.0))
+        .border_b_1()
+        .border_color(move || theme().border)
         .window_drag(true)
         .child(view().flex_1().window_drag(true))
         .child(bot_pill(store))
@@ -130,7 +146,10 @@ fn bot_pill(store: Store) -> impl IntoElement {
                 store.open_chat();
             }
         })
-        .child(ui::blob_live(move || store.active_agent_shape(), 18.0))
+        .child(when(
+            move || store.route.get() == Route::Chat,
+            move || ui::blob_live(move || store.active_agent_shape(), 18.0),
+        ))
         .child(
             text(move || match store.route.get() {
                 Route::AgentForm => {
@@ -193,9 +212,6 @@ fn agent_form_view(store: Store) -> impl IntoElement {
     scroll()
         .flex_1()
         .min_h(px(0.0))
-        .style_when(move || store.route.get() != Route::AgentForm, |style| {
-            style.hidden()
-        })
         .child(
             view()
                 .w_full()
@@ -301,9 +317,6 @@ fn settings_view(store: Store) -> impl IntoElement {
     scroll()
         .flex_1()
         .min_h(px(0.0))
-        .style_when(move || store.route.get() != Route::Settings, |style| {
-            style.hidden()
-        })
         .child(
             view()
                 .w_full()
@@ -370,6 +383,7 @@ fn server_connection_card(store: Store) -> impl IntoElement {
         .child(ui::section_label("Bearer token (kept in memory only)"))
         .child(
             ui::field("PHILO_ACTOR_TOKEN")
+                .masked(true)
                 .test_id("bearer-token")
                 .value(move || store.token_draft.get())
                 .on_change(move |v: &str| store.token_draft.set(v.to_owned()))
@@ -428,16 +442,32 @@ fn role_binding_card(store: Store) -> impl IntoElement {
                 .flex_row()
                 .gap(px(8.0))
                 .child(
-                    ui::field("Endpoint ID")
+                    view()
                         .flex_1()
-                        .value(move || store.binding_endpoint_id.get())
-                        .on_change(move |v: &str| store.binding_endpoint_id.set(v.to_owned())),
+                        .min_w(px(0.0))
+                        .gap(px(4.0))
+                        .child(ui::section_label("Endpoint ID"))
+                        .child(
+                            ui::field("Endpoint ID")
+                                .value(move || store.binding_endpoint_id.get())
+                                .on_change(move |v: &str| {
+                                    store.binding_endpoint_id.set(v.to_owned())
+                                }),
+                        ),
                 )
                 .child(
-                    ui::field("Model ID")
+                    view()
                         .flex_1()
-                        .value(move || store.binding_model_id.get())
-                        .on_change(move |v: &str| store.binding_model_id.set(v.to_owned())),
+                        .min_w(px(0.0))
+                        .gap(px(4.0))
+                        .child(ui::section_label("Model ID"))
+                        .child(
+                            ui::field("Model ID")
+                                .value(move || store.binding_model_id.get())
+                                .on_change(move |v: &str| {
+                                    store.binding_model_id.set(v.to_owned())
+                                }),
+                        ),
                 ),
         )
         .child(
@@ -486,16 +516,29 @@ fn endpoints_card(store: Store) -> impl IntoElement {
                         .flex_row()
                         .gap(px(8.0))
                         .child(
-                            ui::field("Label (Anthropic API, OpenAI API, Local Server)")
+                            view()
                                 .flex_1()
-                                .value(move || store.ep_label.get())
-                                .on_change(move |v: &str| store.ep_label.set(v.to_owned())),
+                                .min_w(px(0.0))
+                                .gap(px(4.0))
+                                .child(ui::quiet("Label"))
+                                .child(
+                                    ui::field("Anthropic API, OpenAI API, Local Server")
+                                        .value(move || store.ep_label.get())
+                                        .on_change(move |v: &str| {
+                                            store.ep_label.set(v.to_owned())
+                                        }),
+                                ),
                         )
                         .child(
-                            ui::field("Endpoint ID (optional)")
+                            view()
                                 .w(px(180.0))
-                                .value(move || store.ep_id.get())
-                                .on_change(move |v: &str| store.ep_id.set(v.to_owned())),
+                                .gap(px(4.0))
+                                .child(ui::quiet("Endpoint ID (optional)"))
+                                .child(
+                                    ui::field("auto-generated")
+                                        .value(move || store.ep_id.get())
+                                        .on_change(move |v: &str| store.ep_id.set(v.to_owned())),
+                                ),
                         ),
                 )
                 .child(ui::section_label("Dialect"))
@@ -513,27 +556,46 @@ fn endpoints_card(store: Store) -> impl IntoElement {
                         })),
                 )
                 .child(
-                    ui::field("Base URL (https://api.openai.com/v1)")
-                        .value(move || store.ep_base_url.get())
-                        .on_change(move |v: &str| store.ep_base_url.set(v.to_owned())),
+                    view()
+                        .gap(px(4.0))
+                        .child(ui::quiet("Base URL"))
+                        .child(
+                            ui::field("https://api.openai.com/v1")
+                                .value(move || store.ep_base_url.get())
+                                .on_change(move |v: &str| store.ep_base_url.set(v.to_owned())),
+                        ),
                 )
                 .child(
                     view()
                         .flex_row()
                         .gap(px(8.0))
                         .child(
-                            ui::field("API key (stored encrypted via /v1/secrets)")
+                            view()
                                 .flex_1()
-                                .value(move || store.ep_api_key.get())
-                                .on_change(move |v: &str| store.ep_api_key.set(v.to_owned())),
+                                .min_w(px(0.0))
+                                .gap(px(4.0))
+                                .child(ui::quiet("API key (leave blank when updating to keep existing)"))
+                                .child(
+                                    ui::field("Stored encrypted via /v1/secrets")
+                                        .masked(true)
+                                        .value(move || store.ep_api_key.get())
+                                        .on_change(move |v: &str| {
+                                            store.ep_api_key.set(v.to_owned())
+                                        }),
+                                ),
                         )
                         .child(
-                            ui::field("Session header (optional)")
-                                .w(px(200.0))
-                                .value(move || store.ep_session_header.get())
-                                .on_change(move |v: &str| {
-                                    store.ep_session_header.set(v.to_owned())
-                                }),
+                            view()
+                                .w(px(190.0))
+                                .gap(px(4.0))
+                                .child(ui::quiet("Session header (optional)"))
+                                .child(
+                                    ui::field("X-Session-Id")
+                                        .value(move || store.ep_session_header.get())
+                                        .on_change(move |v: &str| {
+                                            store.ep_session_header.set(v.to_owned())
+                                        }),
+                                ),
                         ),
                 )
                 .child(
@@ -658,9 +720,6 @@ fn chat_transcript_view(store: Store) -> impl IntoElement {
         .min_h(px(0.0))
         .overflow_hidden()
         .relative()
-        .style_when(move || store.route.get() != Route::Chat, |style| {
-            style.hidden()
-        })
         .child(message_list(store))
         .child(no_agent_welcome(store))
         .child(empty_suggestions(store))
@@ -692,41 +751,41 @@ fn message_list(store: Store) -> impl IntoElement {
 }
 
 fn thread_row(store: Store, at: Position) -> impl IntoElement {
-    let idx = at.index();
+    // Read `at.index()` inside reactive closures so recycled/shifted inverted rows track their new index.
     view().w_full().child(
         when(
-            move || matches!(store.thread_entry_at(idx), Some(ThreadEntry::Approval(_))),
-            move || approval_card(store, idx),
+            move || matches!(store.thread_entry_at(at.index()), Some(ThreadEntry::Approval(_))),
+            move || approval_card(store, at),
         )
-        .otherwise(move || message_bubble_row(store, idx)),
+        .otherwise(move || message_bubble_row(store, at)),
     )
 }
 
-fn message_bubble_row(store: Store, idx: usize) -> impl IntoElement {
+fn message_bubble_row(store: Store, at: Position) -> impl IntoElement {
     let is_user = move || {
         matches!(
-            store.thread_entry_at(idx),
+            store.thread_entry_at(at.index()),
             Some(ThreadEntry::Message(ref msg)) if msg.is_user()
         )
     };
-    when(is_user, move || user_bubble(store, idx)).otherwise(move || assistant_bubble(store, idx))
+    when(is_user, move || user_bubble(store, at)).otherwise(move || assistant_bubble(store, at))
 }
 
-fn current_message(store: Store, idx: usize) -> Option<Message> {
-    match store.thread_entry_at(idx) {
+fn current_message(store: Store, at: Position) -> Option<Message> {
+    match store.thread_entry_at(at.index()) {
         Some(ThreadEntry::Message(msg)) => Some(msg),
         _ => None,
     }
 }
 
-fn current_approval(store: Store, idx: usize) -> Option<Approval> {
-    match store.thread_entry_at(idx) {
+fn current_approval(store: Store, at: Position) -> Option<Approval> {
+    match store.thread_entry_at(at.index()) {
         Some(ThreadEntry::Approval(ap)) => Some(ap),
         _ => None,
     }
 }
 
-fn user_bubble(store: Store, idx: usize) -> impl IntoElement {
+fn user_bubble(store: Store, at: Position) -> impl IntoElement {
     view().w_full().flex_row().justify_end().child(
         view()
             .max_w(relative(0.84))
@@ -737,13 +796,13 @@ fn user_bubble(store: Store, idx: usize) -> impl IntoElement {
             .bg(move || theme().primary)
             .child(when(
                 move || {
-                    current_message(store, idx)
+                    current_message(store, at)
                         .and_then(|m| m.source_badge())
                         .is_some()
                 },
                 move || {
                     text(move || {
-                        current_message(store, idx)
+                        current_message(store, at)
                             .and_then(|m| m.source_badge())
                             .unwrap_or("")
                             .to_owned()
@@ -755,17 +814,18 @@ fn user_bubble(store: Store, idx: usize) -> impl IntoElement {
             ))
             .child(
                 text(move || {
-                    current_message(store, idx)
+                    current_message(store, at)
                         .map(|m| m.display_text())
                         .unwrap_or_default()
                 })
+                .select_text()
                 .text_size(px(14.0))
                 .text_color(move || theme().primary_foreground),
             ),
     )
 }
 
-fn assistant_bubble(store: Store, idx: usize) -> impl IntoElement {
+fn assistant_bubble(store: Store, at: Position) -> impl IntoElement {
     view().w_full().flex_row().justify_start().child(
         view()
             .max_w(relative(0.88))
@@ -773,19 +833,42 @@ fn assistant_bubble(store: Store, idx: usize) -> impl IntoElement {
             .px(px(14.0))
             .py(px(10.0))
             .rounded(px(18.0))
-            .bg(move || theme().muted)
+            .border_1()
+            .border_color(move || {
+                if current_message(store, at).is_some_and(|m| m.status == "error") {
+                    if ui::is_dark(store) {
+                        rgb(0x881337)
+                    } else {
+                        rgb(0xfecdd3)
+                    }
+                } else {
+                    rgba(0x00000000)
+                }
+            })
+            .bg(move || {
+                if current_message(store, at).is_some_and(|m| m.status == "error") {
+                    if ui::is_dark(store) {
+                        rgb(0x2d0f18).into()
+                    } else {
+                        rgb(0xfff1f2).into()
+                    }
+                } else {
+                    theme().muted
+                }
+            })
             .child(
                 text(move || {
-                    current_message(store, idx)
+                    current_message(store, at)
                         .map(|m| m.bubble_text())
                         .unwrap_or_default()
                 })
+                .select_text()
                 .text_size(px(14.0))
                 .text_color(move || theme().foreground),
             )
             .child(when(
                 move || {
-                    current_message(store, idx).is_some_and(|m| {
+                    current_message(store, at).is_some_and(|m| {
                         m.is_streaming()
                             || m.status == "error"
                             || m.status == "canceled"
@@ -794,7 +877,7 @@ fn assistant_bubble(store: Store, idx: usize) -> impl IntoElement {
                 },
                 move || {
                     ui::quiet(move || {
-                        let Some(m) = current_message(store, idx) else {
+                        let Some(m) = current_message(store, at) else {
                             return String::new();
                         };
                         match m.status.as_str() {
@@ -809,7 +892,7 @@ fn assistant_bubble(store: Store, idx: usize) -> impl IntoElement {
     )
 }
 
-fn approval_card(store: Store, idx: usize) -> impl IntoElement {
+fn approval_card(store: Store, at: Position) -> impl IntoElement {
     view().w_full().flex_row().justify_start().child(
         view()
             .w_full()
@@ -829,7 +912,7 @@ fn approval_card(store: Store, idx: usize) -> impl IntoElement {
                     .child(ui::tinted("sparkle", "#f93598"))
                     .child(
                         text(move || {
-                            current_approval(store, idx)
+                            current_approval(store, at)
                                 .map(|ap| {
                                     if ap.tool_name.is_empty() {
                                         "Approval request".to_owned()
@@ -851,7 +934,7 @@ fn approval_card(store: Store, idx: usize) -> impl IntoElement {
                             .bg(move || theme().muted)
                             .child(
                                 text(move || {
-                                    current_approval(store, idx)
+                                    current_approval(store, at)
                                         .map(|ap| ap.status)
                                         .unwrap_or_default()
                                 })
@@ -863,16 +946,17 @@ fn approval_card(store: Store, idx: usize) -> impl IntoElement {
             )
             .child(
                 text(move || {
-                    current_approval(store, idx)
+                    current_approval(store, at)
                         .map(|ap| ap.action_summary)
                         .unwrap_or_default()
                 })
+                .select_text()
                 .text_size(px(13.0))
                 .text_color(move || theme().foreground),
             )
             .child(when(
                 move || {
-                    current_approval(store, idx)
+                    current_approval(store, at)
                         .is_some_and(|ap| !ap.arguments_json.trim().is_empty())
                 },
                 move || {
@@ -882,10 +966,11 @@ fn approval_card(store: Store, idx: usize) -> impl IntoElement {
                         .bg(move || theme().muted)
                         .child(
                             text(move || {
-                                current_approval(store, idx)
+                                current_approval(store, at)
                                     .map(|ap| ap.arguments_json)
                                     .unwrap_or_default()
                             })
+                            .select_text()
                             .text_size(px(11.0))
                             .number_of_lines(4)
                             .text_color(move || theme().muted_foreground),
@@ -893,7 +978,7 @@ fn approval_card(store: Store, idx: usize) -> impl IntoElement {
                 },
             ))
             .child(when(
-                move || current_approval(store, idx).is_some_and(|ap| ap.can_decide()),
+                move || current_approval(store, at).is_some_and(|ap| ap.can_decide()),
                 move || {
                     view()
                         .flex_row()
@@ -904,7 +989,7 @@ fn approval_card(store: Store, idx: usize) -> impl IntoElement {
                             true,
                             || true,
                             move || {
-                                if let Some(ap) = current_approval(store, idx) {
+                                if let Some(ap) = current_approval(store, at) {
                                     store.decide_approval(ap.id, "approve");
                                 }
                             },
@@ -914,7 +999,7 @@ fn approval_card(store: Store, idx: usize) -> impl IntoElement {
                             false,
                             || true,
                             move || {
-                                if let Some(ap) = current_approval(store, idx) {
+                                if let Some(ap) = current_approval(store, at) {
                                     store.decide_approval(ap.id, "reject");
                                 }
                             },
@@ -1179,9 +1264,6 @@ fn composer(store: Store) -> impl IntoElement {
         .px(px(12.0))
         .pb(px(12.0))
         .pt(px(2.0))
-        .style_when(move || store.route.get() != Route::Chat, |style| {
-            style.hidden()
-        })
         .child(
             view()
                 .gap(px(8.0))
@@ -1189,14 +1271,11 @@ fn composer(store: Store) -> impl IntoElement {
                 .pt(px(10.0))
                 .pb(px(8.0))
                 .rounded(px(24.0))
+                .border_1()
+                .border_color(move || theme().border)
                 .bg(move || theme().card)
                 .shadow_lg()
-                .focus_within(|style| {
-                    style
-                        .outline(px(2.0))
-                        .outline_offset(px(2.0))
-                        .outline_color(move || theme().ring)
-                })
+                .focus_within(|style| style.border_color(move || theme().ring))
                 .child(composer_input)
                 .child(
                     view()

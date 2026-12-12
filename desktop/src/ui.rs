@@ -70,7 +70,7 @@ pub fn icon_button(
                 .cursor_pointer()
                 .bg(move || match circle {
                     Circle::White => theme().card,
-                    Circle::Send => rgb(0xe5358d).into(),
+                    Circle::Send => theme().primary,
                     Circle::Bare => rgba(0x00000000).into(),
                 })
                 .shadow_sm()
@@ -78,7 +78,7 @@ pub fn icon_button(
                 .hover(|style| {
                     style.bg(move || match circle {
                         Circle::White => theme().accent,
-                        Circle::Send => rgb(0xd42e80).into(),
+                        Circle::Send => theme().primary,
                         Circle::Bare => rgba(0x00000000).into(),
                     })
                 })
@@ -107,6 +107,14 @@ pub fn text_button(
         .py(px(8.0))
         .rounded(px(18.0))
         .cursor_pointer()
+        .border_1()
+        .border_color(move || {
+            if filled {
+                theme().primary
+            } else {
+                theme().border
+            }
+        })
         .bg(move || {
             if filled {
                 theme().primary
@@ -228,6 +236,24 @@ pub fn tinted_size(name: &'static str, color: &'static str, size: f32) -> impl I
         .flex_shrink_0()
 }
 
+pub fn tinted_live(spec: impl Fn() -> (&'static str, &'static str) + 'static) -> impl IntoElement {
+    image(move || {
+        let (name, color) = spec();
+        data_svg(&svg_body(name, color))
+    })
+    .size(px(16.0))
+    .object_fit(ResizeMode::Contain)
+    .flex_shrink_0()
+}
+
+pub fn is_dark(store: Store) -> bool {
+    match store.appearance.get() {
+        AppearanceChoice::Dark => true,
+        AppearanceChoice::Light => false,
+        AppearanceChoice::System => try_os().is_some() && dark(),
+    }
+}
+
 pub fn glyph(store: Store, name: &'static str, on_primary: bool) -> impl IntoElement {
     image(move || icon_uri(store, name, on_primary))
         .size(px(16.0))
@@ -235,9 +261,10 @@ pub fn glyph(store: Store, name: &'static str, on_primary: bool) -> impl IntoEle
 }
 
 fn icon_uri(store: Store, name: &str, on_primary: bool) -> String {
+    let dark_mode = is_dark(store);
     let color = if on_primary {
-        "#ffffff"
-    } else if store.appearance.get() == AppearanceChoice::Dark {
+        if dark_mode { "#1a0a12" } else { "#ffffff" }
+    } else if dark_mode {
         "#f4f4f5"
     } else {
         "#2a2a2a"
