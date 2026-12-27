@@ -36,31 +36,56 @@ func Run(t *testing.T, open func(t *testing.T) Harness) {
 			t.Fatalf("idempotent second Migrate: %v", err)
 		}
 
+		v, err := vault.New(bytes.Repeat([]byte{0x42}, vault.KeySize))
+		if err != nil {
+			t.Fatalf("vault.New: %v", err)
+		}
+
+		putPlain := func(owner domain.OwnerID, id domain.SecretID, plain []byte) error {
+			nonce, ct, sErr := v.Seal(owner, id, plain)
+			if sErr != nil {
+				return sErr
+			}
+			return h.Store.UpsertEncryptedSecret(ctx, store.EncryptedSecret{
+				OwnerID:    owner,
+				SecretID:   id,
+				Nonce:      nonce,
+				Ciphertext: ct,
+			})
+		}
+		getPlain := func(owner domain.OwnerID, id domain.SecretID) ([]byte, error) {
+			sec, gErr := h.Store.GetEncryptedSecret(ctx, owner, id)
+			if gErr != nil {
+				return nil, gErr
+			}
+			return v.Open(owner, id, sec.Nonce, sec.Ciphertext)
+		}
+
 		const (
 			ownerA = domain.OwnerID("owner-a")
 			ownerB = domain.OwnerID("owner-b")
 			secID  = domain.SecretID("anthropic-key")
 		)
 
-		if err := h.Store.PutSecret(ctx, ownerA, secID, []byte("v1-secret")); err != nil {
+		if err := putPlain(ownerA, secID, []byte("v1-secret")); err != nil {
 			t.Fatalf("PutSecret v1: %v", err)
 		}
-		got, err := h.Store.GetSecret(ctx, ownerA, secID)
+		got, err := getPlain(ownerA, secID)
 		if err != nil || !bytes.Equal(got, []byte("v1-secret")) {
 			t.Fatalf("GetSecret = %q, err = %v", got, err)
 		}
 
-		if _, err := h.Store.GetSecret(ctx, ownerB, secID); !errors.Is(err, domain.ErrNotFound) {
+		if _, err := getPlain(ownerB, secID); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("cross-tenant GetSecret err = %v, want ErrNotFound", err)
 		}
 		if err := h.Store.DeleteSecret(ctx, ownerB, secID); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("cross-tenant DeleteSecret err = %v, want ErrNotFound", err)
 		}
 
-		if err := h.Store.PutSecret(ctx, ownerA, secID, []byte("v2-secret")); err != nil {
+		if err := putPlain(ownerA, secID, []byte("v2-secret")); err != nil {
 			t.Fatalf("PutSecret v2: %v", err)
 		}
-		got2, err := h.Store.GetSecret(ctx, ownerA, secID)
+		got2, err := getPlain(ownerA, secID)
 		if err != nil || !bytes.Equal(got2, []byte("v2-secret")) {
 			t.Fatalf("GetSecret v2 = %q, err = %v", got2, err)
 		}
@@ -69,7 +94,7 @@ func Run(t *testing.T, open func(t *testing.T) Harness) {
 			if err := h.CorruptSecret(ctx, ownerA, secID); err != nil {
 				t.Fatalf("CorruptSecret: %v", err)
 			}
-			if _, err := h.Store.GetSecret(ctx, ownerA, secID); !errors.Is(err, vault.ErrDecryptFailed) {
+			if _, err := getPlain(ownerA, secID); !errors.Is(err, vault.ErrDecryptFailed) {
 				t.Fatalf("tampered GetSecret err = %v, want ErrDecryptFailed", err)
 			}
 		}
@@ -77,7 +102,7 @@ func Run(t *testing.T, open func(t *testing.T) Harness) {
 		if err := h.Store.DeleteSecret(ctx, ownerA, secID); err != nil {
 			t.Fatalf("DeleteSecret: %v", err)
 		}
-		if _, err := h.Store.GetSecret(ctx, ownerA, secID); !errors.Is(err, domain.ErrNotFound) {
+		if _, err := getPlain(ownerA, secID); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("deleted GetSecret err = %v, want ErrNotFound", err)
 		}
 	})
@@ -425,14 +450,15 @@ func Run(t *testing.T, open func(t *testing.T) Harness) {
 				<-start
 				holder := "worker-" + strconv.Itoa(idx)
 				lease, cErr := h.Store.ClaimSessionLease(ctx, sess.ID, holder, domain.RunID("run-"+strconv.Itoa(idx)), 30*time.Second, baseNow)
-				if cErr == nil {
+				switch {
+				case cErr == nil:
 					wins.Add(1)
 					winMu.Lock()
 					winningLease = lease
 					winMu.Unlock()
-				} else if errors.Is(cErr, domain.ErrLeaseHeld) {
+				case errors.Is(cErr, domain.ErrLeaseHeld):
 					heldErrs.Add(1)
-				} else {
+				default:
 					t.Errorf("worker %d unexpected lease error: %v", idx, cErr)
 				}
 			}(i)
@@ -837,7 +863,7 @@ func RunLeaseAppendBenchmark(b *testing.B, st store.Store) {
 
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for i := range b.N {
 		tick := now.Add(time.Duration(i) * time.Millisecond)
 		if _, err := st.RenewSessionLease(ctx, sess.ID, "bench-worker", lease.Epoch, time.Hour, tick); err != nil {
 			b.Fatal(err)

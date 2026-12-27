@@ -25,9 +25,9 @@ import (
 )
 
 const (
-	maxWebFetchBytes   = 256 * 1024
-	webFetchTimeout    = 15 * time.Second
-	maxWebRedirects    = 5
+	maxWebFetchBytes = 256 * 1024
+	webFetchTimeout  = 15 * time.Second
+	maxWebRedirects  = 5
 )
 
 type handTaskCompletedPayload struct {
@@ -213,7 +213,7 @@ func safeWorkspaceSegment(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	var b strings.Builder
 	clean := true
-	for i := 0; i < len(trimmed); i++ {
+	for i := range len(trimmed) {
 		c := trimmed[i]
 		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
 		if ok {

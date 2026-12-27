@@ -1,0 +1,460 @@
+version: "2"
+
+issues:
+  max-same-issues: 50
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+  exclusions:
+    generated: lax
+
+  settings:
+    gofmt:
+      simplify: true
+    goimports:
+      local-prefixes:
+        - github.com/yosuang/philo/server
+
+linters:
+  default: none
+
+  enable:
+    - asasalint
+    - asciicheck
+    - bidichk
+    - bodyclose
+    - canonicalheader
+    - copyloopvar
+    - depguard
+    - durationcheck
+    - errcheck
+    - errorlint
+    - exptostd
+    - fatcontext
+    - gocheckcompilerdirectives
+    - gocritic
+    - goprintffuncname
+    - govet
+    - ineffassign
+    - intrange
+    - iotamixing
+    - makezero
+    - mirror
+    - misspell
+    - nakedret
+    - nilerr
+    - nilnesserr
+    - noctx
+    - nolintlint
+    - nosprintfhostport
+    - predeclared
+    - reassign
+    - recvcheck
+    - rowserrcheck
+    - sloglint
+    - sqlclosecheck
+    - staticcheck
+    - thelper
+    - unconvert
+    - unused
+    - usestdlibvars
+    - wastedassign
+
+  exclusions:
+    generated: lax
+    warn-unused: true
+    presets:
+      - comments
+      - std-error-handling
+      - common-false-positives
+      - legacy
+    rules:
+      - path: _test\.go
+        linters:
+          - bodyclose
+          - errcheck
+          - noctx
+      - path: ^e2e/
+        linters:
+          - bodyclose
+          - errcheck
+          - noctx
+
+  settings:
+    depguard:
+      rules:
+        Main:
+          deny:
+            - pkg: github.com/hashicorp/go-multierror
+              desc: "use errors instead"
+            - pkg: github.com/pkg/errors
+              desc: "use errors instead"
+            - pkg: math/rand$
+              desc: "use math/rand/v2 instead"
+        non-main:
+          files:
+            - "!**/main.go"
+          deny:
+            - pkg: log$
+              desc: "use log/slog instead"
+        no-catchall-packages:
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/core
+              desc: "generic catch-all packages are forbidden; use explicit domain boundaries"
+            - pkg: github.com/yosuang/philo/server/internal/common
+              desc: "generic catch-all packages are forbidden; use explicit domain boundaries"
+            - pkg: github.com/yosuang/philo/server/internal/util
+              desc: "generic catch-all packages are forbidden; use explicit domain boundaries"
+            - pkg: github.com/yosuang/philo/server/internal/shared
+              desc: "generic catch-all packages are forbidden; use explicit domain boundaries"
+            - pkg: github.com/yosuang/philo/server/internal/base
+              desc: "generic catch-all packages are forbidden; use explicit domain boundaries"
+            - pkg: github.com/yosuang/philo/server/internal/misc
+              desc: "generic catch-all packages are forbidden; use explicit domain boundaries"
+        layer-protocol:
+          files:
+            - "**/pkg/protocol/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/
+              desc: "pkg/protocol is a Layer 0 wire contract and must not import internal packages"
+        layer-config:
+          files:
+            - "**/internal/config/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/
+              desc: "internal/config is Layer 0 and must have zero internal dependencies"
+            - pkg: github.com/yosuang/philo/server/pkg/
+              desc: "internal/config is Layer 0 and must not depend on pkg/protocol"
+        layer-domain:
+          files:
+            - "**/internal/domain/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/
+              desc: "internal/domain is Layer 0 and must have zero internal dependencies"
+            - pkg: github.com/yosuang/philo/server/pkg/
+              desc: "internal/domain is Layer 0 and must not depend on pkg/protocol"
+        layer-idempotency:
+          files:
+            - "**/internal/idempotency/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/
+              desc: "internal/idempotency is Layer 0 and must have zero internal dependencies"
+            - pkg: github.com/yosuang/philo/server/pkg/
+              desc: "internal/idempotency is Layer 0 and must not depend on pkg/protocol"
+        layer-telemetry:
+          files:
+            - "**/internal/telemetry/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/auth
+              desc: "internal/telemetry is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/context
+              desc: "internal/telemetry is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/events
+              desc: "internal/telemetry is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/hands
+              desc: "internal/telemetry is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/llm
+              desc: "internal/telemetry is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/memory
+              desc: "internal/telemetry is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/policy
+              desc: "internal/telemetry is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/runtime
+              desc: "internal/telemetry is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/server
+              desc: "internal/telemetry is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/store
+              desc: "internal/telemetry is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/vault
+              desc: "internal/telemetry is Layer 1 and must depend only on Layer 0"
+        layer-vault:
+          files:
+            - "**/internal/vault/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/auth
+              desc: "internal/vault is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/context
+              desc: "internal/vault is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/events
+              desc: "internal/vault is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/hands
+              desc: "internal/vault is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/llm
+              desc: "internal/vault is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/memory
+              desc: "internal/vault is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/policy
+              desc: "internal/vault is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/runtime
+              desc: "internal/vault is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/server
+              desc: "internal/vault is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/store
+              desc: "internal/vault is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/telemetry
+              desc: "internal/vault is Layer 1 and must depend only on Layer 0"
+        layer-auth:
+          files:
+            - "**/internal/auth/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/context
+              desc: "internal/auth is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/events
+              desc: "internal/auth is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/hands
+              desc: "internal/auth is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/llm
+              desc: "internal/auth is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/memory
+              desc: "internal/auth is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/policy
+              desc: "internal/auth is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/runtime
+              desc: "internal/auth is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/server
+              desc: "internal/auth is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/store
+              desc: "internal/auth is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/telemetry
+              desc: "internal/auth is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/vault
+              desc: "internal/auth is Layer 1 and must depend only on Layer 0"
+        layer-events:
+          files:
+            - "**/internal/events/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/auth
+              desc: "internal/events is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/context
+              desc: "internal/events is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/hands
+              desc: "internal/events is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/llm
+              desc: "internal/events is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/memory
+              desc: "internal/events is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/policy
+              desc: "internal/events is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/runtime
+              desc: "internal/events is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/server
+              desc: "internal/events is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/store
+              desc: "internal/events is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/telemetry
+              desc: "internal/events is Layer 1 and must depend only on Layer 0"
+            - pkg: github.com/yosuang/philo/server/internal/vault
+              desc: "internal/events is Layer 1 and must depend only on Layer 0"
+        layer-store:
+          files:
+            - "!$test"
+            - "!**/storetest/**"
+            - "**/internal/store/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/auth
+              desc: "internal/store must not import domain or transport layers"
+            - pkg: github.com/yosuang/philo/server/internal/context
+              desc: "internal/store must not import domain or transport layers"
+            - pkg: github.com/yosuang/philo/server/internal/events
+              desc: "internal/store must not import domain or transport layers"
+            - pkg: github.com/yosuang/philo/server/internal/hands
+              desc: "internal/store must not import domain or transport layers"
+            - pkg: github.com/yosuang/philo/server/internal/llm
+              desc: "internal/store must not import domain or transport layers"
+            - pkg: github.com/yosuang/philo/server/internal/memory
+              desc: "internal/store must not import domain or transport layers"
+            - pkg: github.com/yosuang/philo/server/internal/policy
+              desc: "internal/store must not import domain or transport layers"
+            - pkg: github.com/yosuang/philo/server/internal/runtime
+              desc: "internal/store must not import domain or transport layers"
+            - pkg: github.com/yosuang/philo/server/internal/server
+              desc: "internal/store must not import domain or transport layers"
+            - pkg: github.com/yosuang/philo/server/internal/telemetry
+              desc: "internal/store must not import domain or transport layers"
+            - pkg: github.com/yosuang/philo/server/internal/vault
+              desc: "internal/store must remain decoupled from internal/vault encryption"
+        layer-policy:
+          files:
+            - "**/internal/policy/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/auth
+              desc: "internal/policy is Layer 1 and must depend only on domain and idempotency"
+            - pkg: github.com/yosuang/philo/server/internal/context
+              desc: "internal/policy is Layer 1 and must depend only on domain and idempotency"
+            - pkg: github.com/yosuang/philo/server/internal/events
+              desc: "internal/policy is Layer 1 and must depend only on domain and idempotency"
+            - pkg: github.com/yosuang/philo/server/internal/hands
+              desc: "internal/policy must not import internal/hands"
+            - pkg: github.com/yosuang/philo/server/internal/llm
+              desc: "internal/policy must not import internal/llm"
+            - pkg: github.com/yosuang/philo/server/internal/memory
+              desc: "internal/policy must not import internal/memory"
+            - pkg: github.com/yosuang/philo/server/internal/runtime
+              desc: "internal/policy must not import internal/runtime"
+            - pkg: github.com/yosuang/philo/server/internal/server
+              desc: "internal/policy must not import internal/server"
+            - pkg: github.com/yosuang/philo/server/internal/store
+              desc: "internal/policy must not import internal/store"
+            - pkg: github.com/yosuang/philo/server/internal/vault
+              desc: "internal/policy must not import internal/vault"
+        layer-hands:
+          files:
+            - "**/internal/hands/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/auth
+              desc: "internal/hands must not import internal/auth"
+            - pkg: github.com/yosuang/philo/server/internal/context
+              desc: "internal/hands must not import internal/context"
+            - pkg: github.com/yosuang/philo/server/internal/events
+              desc: "internal/hands must not import internal/events"
+            - pkg: github.com/yosuang/philo/server/internal/llm
+              desc: "internal/hands must not import internal/llm"
+            - pkg: github.com/yosuang/philo/server/internal/memory
+              desc: "internal/hands must not import internal/memory"
+            - pkg: github.com/yosuang/philo/server/internal/runtime
+              desc: "internal/hands must not import internal/runtime"
+            - pkg: github.com/yosuang/philo/server/internal/server
+              desc: "internal/hands must not import internal/server"
+            - pkg: github.com/yosuang/philo/server/internal/store
+              desc: "internal/hands must not import internal/store"
+            - pkg: github.com/yosuang/philo/server/internal/vault
+              desc: "internal/hands must not import internal/vault"
+        layer-llm:
+          files:
+            - "**/internal/llm/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/auth
+              desc: "internal/llm must depend only on Layer 0 domain"
+            - pkg: github.com/yosuang/philo/server/internal/context
+              desc: "internal/llm must not import internal/context"
+            - pkg: github.com/yosuang/philo/server/internal/events
+              desc: "internal/llm must not import internal/events"
+            - pkg: github.com/yosuang/philo/server/internal/hands
+              desc: "internal/llm must not import internal/hands"
+            - pkg: github.com/yosuang/philo/server/internal/memory
+              desc: "internal/llm must not import internal/memory"
+            - pkg: github.com/yosuang/philo/server/internal/policy
+              desc: "internal/llm must not import internal/policy"
+            - pkg: github.com/yosuang/philo/server/internal/runtime
+              desc: "internal/llm must not import internal/runtime"
+            - pkg: github.com/yosuang/philo/server/internal/server
+              desc: "internal/llm must not import internal/server"
+            - pkg: github.com/yosuang/philo/server/internal/store
+              desc: "internal/llm must not import internal/store"
+            - pkg: github.com/yosuang/philo/server/internal/vault
+              desc: "internal/llm must not import internal/vault"
+        layer-context:
+          files:
+            - "!$test"
+            - "**/internal/context/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/auth
+              desc: "internal/context must not import internal/auth"
+            - pkg: github.com/yosuang/philo/server/internal/events
+              desc: "internal/context must not import internal/events"
+            - pkg: github.com/yosuang/philo/server/internal/hands
+              desc: "internal/context must not import internal/hands"
+            - pkg: github.com/yosuang/philo/server/internal/llm
+              desc: "internal/context must not import internal/llm"
+            - pkg: github.com/yosuang/philo/server/internal/memory
+              desc: "internal/context must not import internal/memory"
+            - pkg: github.com/yosuang/philo/server/internal/policy
+              desc: "internal/context must not import internal/policy"
+            - pkg: github.com/yosuang/philo/server/internal/runtime
+              desc: "internal/context must not import internal/runtime"
+            - pkg: github.com/yosuang/philo/server/internal/server
+              desc: "internal/context must not import internal/server"
+            - pkg: github.com/yosuang/philo/server/internal/vault
+              desc: "internal/context must not import internal/vault"
+        layer-memory:
+          files:
+            - "!$test"
+            - "**/internal/memory/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/auth
+              desc: "internal/memory must not import internal/auth"
+            - pkg: github.com/yosuang/philo/server/internal/events
+              desc: "internal/memory must not import internal/events"
+            - pkg: github.com/yosuang/philo/server/internal/hands
+              desc: "internal/memory must not import internal/hands"
+            - pkg: github.com/yosuang/philo/server/internal/llm
+              desc: "internal/memory must use narrow Embedder/Reranker/TextSummarizer interfaces, not internal/llm"
+            - pkg: github.com/yosuang/philo/server/internal/policy
+              desc: "internal/memory must not import internal/policy"
+            - pkg: github.com/yosuang/philo/server/internal/runtime
+              desc: "internal/memory must not import internal/runtime"
+            - pkg: github.com/yosuang/philo/server/internal/server
+              desc: "internal/memory must not import internal/server"
+            - pkg: github.com/yosuang/philo/server/internal/vault
+              desc: "internal/memory must not import internal/vault"
+        layer-runtime:
+          files:
+            - "!$test"
+            - "**/internal/runtime/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/auth
+              desc: "internal/runtime must stay decoupled from HTTP auth"
+            - pkg: github.com/yosuang/philo/server/internal/server
+              desc: "internal/runtime must not import transport layer internal/server"
+            - pkg: github.com/yosuang/philo/server/internal/store/pgdb
+              desc: "internal/runtime must interact with persistence through store.Store"
+            - pkg: github.com/yosuang/philo/server/internal/store/sqlitedb
+              desc: "internal/runtime must interact with persistence through store.Store"
+        layer-server:
+          files:
+            - "!$test"
+            - "**/internal/server/**"
+          deny:
+            - pkg: github.com/yosuang/philo/server/internal/context
+              desc: "internal/server must delegate session compaction to internal/runtime.Service"
+            - pkg: github.com/yosuang/philo/server/internal/hands
+              desc: "internal/server must delegate hand driver inspection to internal/runtime.Service"
+            - pkg: github.com/yosuang/philo/server/internal/idempotency
+              desc: "internal/server must delegate canonical hashing to internal/runtime.Service"
+            - pkg: github.com/yosuang/philo/server/internal/llm
+              desc: "internal/server must delegate LLM interactions to internal/runtime.Service"
+            - pkg: github.com/yosuang/philo/server/internal/memory
+              desc: "internal/server must delegate memory operations to internal/runtime.Service"
+            - pkg: github.com/yosuang/philo/server/internal/policy
+              desc: "internal/server must not import policy directly"
+            - pkg: github.com/yosuang/philo/server/internal/store
+              desc: "internal/server must interact with persistence through internal/runtime.Service"
+            - pkg: github.com/yosuang/philo/server/internal/vault
+              desc: "internal/server must delegate secret sealing to internal/runtime.Service"
+
+    gocritic:
+      settings:
+        captLocal:
+          paramsOnly: false
+        underef:
+          skipRecvDeref: false
+
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+        - shadow
+
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+
+    sloglint:
+      no-mixed-args: true
+      context: scope
+      static-msg: true
+
+    staticcheck:
+      checks:
+        - all
+        - -ST1000
+        - -ST1016
+        - -QF1008
+
+run:
+  concurrency: 4
+  allow-parallel-runners: true
+  timeout: 10m

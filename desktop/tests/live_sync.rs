@@ -200,7 +200,7 @@ async fn build_and_spawn_philo_server() -> (String, PathBuf, TempServerGuard) {
         .current_dir(&server_dir)
         .args(["build", "-o"])
         .arg(&bin_path)
-        .arg(".")
+        .arg("./cmd/philo-server")
         .status()
         .expect("build philo-server");
     assert!(status.success(), "go build philo-server failed");

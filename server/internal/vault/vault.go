@@ -14,7 +14,7 @@ import (
 const KeySize = 32
 
 var (
-	ErrInvalidKey   = errors.New("vault key must be 32 bytes")
+	ErrInvalidKey    = errors.New("vault key must be 32 bytes")
 	ErrDecryptFailed = errors.New("vault authentication failed")
 )
 

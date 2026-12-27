@@ -1,0 +1,23 @@
+version: "2"
+sql:
+  - engine: "postgresql"
+    queries: "internal/store/queries/postgres"
+    schema: "migrations/postgres/00001_init.sql"
+    gen:
+      go:
+        package: "pgdb"
+        out: "internal/store/pgdb"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_empty_slices: true
+
+  - engine: "sqlite"
+    queries: "internal/store/queries/sqlite"
+    schema: "migrations/sqlite/00001_init.sql"
+    gen:
+      go:
+        package: "sqlitedb"
+        out: "internal/store/sqlitedb"
+        sql_package: "database/sql"
+        emit_json_tags: true
+        emit_empty_slices: true

@@ -2,10 +2,31 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pressly/goose/v3"
+
+	"github.com/yosuang/philo/server/internal/config"
 	"github.com/yosuang/philo/server/internal/domain"
+	"github.com/yosuang/philo/server/migrations"
 )
+
+type EncryptedSecret struct {
+	OwnerID    domain.OwnerID
+	SecretID   domain.SecretID
+	Nonce      []byte
+	Ciphertext []byte
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
 
 type AcceptMessageParams struct {
 	OwnerID        domain.OwnerID
@@ -37,12 +58,13 @@ type OrphanRecoveryResult struct {
 }
 
 type Store interface {
+	Driver() string
 	Migrate(ctx context.Context) error
 	Ping(ctx context.Context) error
 	Close() error
 
-	PutSecret(ctx context.Context, ownerID domain.OwnerID, secretID domain.SecretID, plaintext []byte) error
-	GetSecret(ctx context.Context, ownerID domain.OwnerID, secretID domain.SecretID) ([]byte, error)
+	UpsertEncryptedSecret(ctx context.Context, sec EncryptedSecret) error
+	GetEncryptedSecret(ctx context.Context, ownerID domain.OwnerID, secretID domain.SecretID) (EncryptedSecret, error)
 	DeleteSecret(ctx context.Context, ownerID domain.OwnerID, secretID domain.SecretID) error
 
 	UpsertModelEndpoint(ctx context.Context, ep domain.ModelEndpoint) (domain.ModelEndpoint, error)
@@ -114,4 +136,154 @@ type Store interface {
 	DeleteMemoryFile(ctx context.Context, ownerID domain.OwnerID, agentID domain.AgentID, filePath string) error
 	ReplaceMemoryChunksForFile(ctx context.Context, ownerID domain.OwnerID, agentID domain.AgentID, filePath string, layer domain.MemoryLayer, chunks []domain.MemoryChunk) error
 	SearchMemoryChunks(ctx context.Context, ownerID domain.OwnerID, agentID domain.AgentID, queryText string, queryEmbedding []float32, limit int) ([]domain.ScoredMemoryChunk, error)
+}
+
+func Open(ctx context.Context, cfg config.DatabaseConfig) (Store, error) {
+	switch strings.TrimSpace(cfg.Driver) {
+	case config.DriverSQLite:
+		return openSQLite(ctx, cfg)
+	case config.DriverPostgres:
+		return openPostgres(ctx, cfg)
+	default:
+		return nil, fmt.Errorf("%w: unsupported store driver %q", domain.ErrInvalidInput, cfg.Driver)
+	}
+}
+
+func OpenWithRetry(ctx context.Context, cfg config.DatabaseConfig, maxAttempts int, interval time.Duration, logger *slog.Logger) (Store, error) {
+	if cfg.Driver != config.DriverPostgres || maxAttempts <= 1 {
+		return Open(ctx, cfg)
+	}
+	if interval <= 0 {
+		interval = time.Second
+	}
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		st, err := openPostgres(ctx, cfg)
+		if err == nil {
+			return st, nil
+		}
+		lastErr = err
+		if logger != nil {
+			logger.WarnContext(ctx, "store.postgres_not_ready",
+				slog.Int("attempt", attempt),
+				slog.String("error.message", err.Error()),
+			)
+		}
+		if attempt == maxAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(interval):
+		}
+	}
+	return nil, lastErr
+}
+
+func OpenPostgresFromPool(pool *pgxpool.Pool) (Store, error) {
+	return newPostgresFromPool(pool)
+}
+
+func runMigrations(ctx context.Context, dialect goose.Dialect, db *sql.DB, subDir string) error {
+	subFS, err := fs.Sub(migrations.FS, subDir)
+	if err != nil {
+		return fmt.Errorf("sub migrations fs %s: %w", subDir, err)
+	}
+	provider, err := goose.NewProvider(dialect, db, subFS, goose.WithLogger(goose.NopLogger()))
+	if err != nil {
+		return fmt.Errorf("init goose provider %s: %w", subDir, err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		return fmt.Errorf("run goose migrations %s: %w", subDir, err)
+	}
+	return nil
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func nowUTC() time.Time {
+	return time.Now().UTC().Truncate(time.Microsecond)
+}
+
+func normTime(t time.Time) time.Time {
+	if t.IsZero() {
+		return nowUTC()
+	}
+	return t.UTC().Truncate(time.Microsecond)
+}
+
+func toNanos(t time.Time) int64 {
+	return normTime(t).UnixNano()
+}
+
+func fromNanos(ns int64) time.Time {
+	return time.Unix(0, ns).UTC()
+}
+
+func boolToInt64(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func int64ToBool(v int64) bool {
+	return v != 0
+}
+
+func marshalStringMap(m map[string]string) (string, error) {
+	if len(m) == 0 {
+		return "{}", nil
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func unmarshalStringMap(raw string) (map[string]string, error) {
+	if raw == "" || raw == "{}" {
+		return nil, nil
+	}
+	var out map[string]string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+func requireRowsCount(n int64) error {
+	if n == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func validMessageRole(r domain.MessageRole) bool {
+	switch r {
+	case domain.MessageRoleUser, domain.MessageRoleAssistant, domain.MessageRoleSystem, domain.MessageRoleTool:
+		return true
+	default:
+		return false
+	}
+}
+
+func validMessageStatus(st domain.MessageStatus) bool {
+	switch st {
+	case domain.MessageStatusStreaming, domain.MessageStatusComplete, domain.MessageStatusError, domain.MessageStatusCanceled:
+		return true
+	default:
+		return false
+	}
+}
+
+func isNoRows(err error) bool {
+	return errors.Is(err, sql.ErrNoRows)
 }

@@ -256,7 +256,7 @@ func (h *LocalOSSandboxHand) ReadFile(ctx context.Context, workDir, relPath stri
 			return nil, fmt.Errorf("%w: symlink traversal denied", domain.ErrForbidden)
 		}
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("%w: %v", domain.ErrNotFound, err)
+			return nil, fmt.Errorf("%w: %w", domain.ErrNotFound, err)
 		}
 		return nil, err
 	}
@@ -518,7 +518,7 @@ func resolveSafeFileTarget(workDir, relPath string) (string, string, error) {
 		} else if absWorkDir, absErr := filepath.Abs(workDir); absErr == nil && strings.HasPrefix(cleaned, filepath.Clean(absWorkDir)+string(filepath.Separator)) {
 			rel, relErr := filepath.Rel(filepath.Clean(absWorkDir), cleaned)
 			if relErr != nil {
-				return "", "", fmt.Errorf("%w: %v", domain.ErrForbidden, relErr)
+				return "", "", fmt.Errorf("%w: %w", domain.ErrForbidden, relErr)
 			}
 			lexical = filepath.Join(resolvedRoot, rel)
 		} else {
@@ -607,7 +607,7 @@ func checkExecutableRegularFile(path string) error {
 }
 
 func isCleanProgramToken(s string) bool {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 		isDigit := c >= '0' && c <= '9'

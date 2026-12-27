@@ -217,12 +217,6 @@ type RoleRouter struct {
 	resolve BindingResolver
 }
 
-var (
-	_ domain.TextSummarizer = (*RoleRouter)(nil)
-	_ domain.Embedder       = (*RoleRouter)(nil)
-	_ domain.Reranker       = (*RoleRouter)(nil)
-)
-
 func NewRoleRouter(client *Client, resolve BindingResolver) *RoleRouter {
 	return &RoleRouter{
 		client:  client,

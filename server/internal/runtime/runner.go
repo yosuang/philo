@@ -277,7 +277,7 @@ func (r *Runtime) runModelLoop(
 		budget.MaxOutputTokens = caps.MaxOutputTokens
 	}
 
-	for iter := 0; iter < r.cfg.MaxToolIterations; iter++ {
+	for range r.cfg.MaxToolIterations {
 		if ctx.Err() != nil {
 			r.transitionRunCanceled(run)
 			return
@@ -706,7 +706,7 @@ type optionalMemoryAdapter struct {
 	resolve llm.BindingResolver
 }
 
-func NewMemoryAdapters(router *llm.RoleRouter, resolve llm.BindingResolver) (domain.Embedder, domain.Reranker, domain.TextSummarizer) {
+func NewMemoryAdapters(router *llm.RoleRouter, resolve llm.BindingResolver) (memory.Embedder, memory.Reranker, pctx.TextSummarizer) {
 	if router == nil {
 		return nil, nil, nil
 	}

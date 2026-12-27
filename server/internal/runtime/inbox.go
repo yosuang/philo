@@ -15,8 +15,8 @@ import (
 
 	pctx "github.com/yosuang/philo/server/internal/context"
 	"github.com/yosuang/philo/server/internal/domain"
+	"github.com/yosuang/philo/server/internal/events"
 	"github.com/yosuang/philo/server/internal/hands"
-	"github.com/yosuang/philo/server/internal/hub"
 	"github.com/yosuang/philo/server/internal/llm"
 	"github.com/yosuang/philo/server/internal/memory"
 	"github.com/yosuang/philo/server/internal/policy"
@@ -81,7 +81,7 @@ type Dependencies struct {
 	Hands      *hands.Registry
 	Gate       *policy.Gate
 	Memory     *memory.Engine
-	Hub        *hub.Hub
+	Hub        *events.Hub
 }
 
 type activeRunHandle struct {
@@ -90,15 +90,15 @@ type activeRunHandle struct {
 }
 
 type Runtime struct {
-	cfg        Config
-	store      store.Store
-	llmClient  *llm.Client
-	router     *llm.RoleRouter
-	hands      *hands.Registry
-	gate       *policy.Gate
-	memory     *memory.Engine
-	hub        *hub.Hub
-	webClient  *http.Client
+	cfg       Config
+	store     store.Store
+	llmClient *llm.Client
+	router    *llm.RoleRouter
+	hands     *hands.Registry
+	gate      *policy.Gate
+	memory    *memory.Engine
+	hub       *events.Hub
+	webClient *http.Client
 
 	inboxWake chan struct{}
 	timerWake chan struct{}

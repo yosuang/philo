@@ -669,7 +669,7 @@ func BenchmarkLocalOSSandboxTrue(b *testing.B) {
 
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		res, execErr := hand.Exec(ctx, req)
 		if execErr != nil || res.ExitCode != 0 {
 			b.Fatalf("Exec failed: err=%v exit=%d", execErr, res.ExitCode)

@@ -18,10 +18,14 @@ const compactionSystemPrompt = `Compaction checkpoint: summarize the conversatio
 
 const maxToolOutputInCompactionInput = 512
 
+type TextSummarizer interface {
+	Summarize(ctx stdctx.Context, ownerID domain.OwnerID, systemPrompt, input string) (string, error)
+}
+
 func Compact(
 	ctx stdctx.Context,
 	st store.Store,
-	summarizer domain.TextSummarizer,
+	summarizer TextSummarizer,
 	ownerID domain.OwnerID,
 	sessionID domain.SessionID,
 	rawHistory []domain.Message,

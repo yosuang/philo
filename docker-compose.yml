@@ -1,14 +1,17 @@
+name: philo
+
 services:
   postgres:
     image: pgvector/pgvector:pg17
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: philo
-      POSTGRES_PASSWORD: philo
-      POSTGRES_DB: philo
+      POSTGRES_USER: ${POSTGRES_USER:-philo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-philo}
+      POSTGRES_DB: ${POSTGRES_DB:-philo}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U philo -d philo"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-philo} -d ${POSTGRES_DB:-philo}"]
       interval: 2s
       timeout: 5s
       retries: 30
@@ -16,15 +19,21 @@ services:
       - philo-pg:/var/lib/postgresql/data
 
   server:
+    profiles: ["app"]
     build:
       context: ./server
       dockerfile: Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    restart: unless-stopped
     environment:
-      PHILO_DATABASE_URL: postgres://philo:philo@postgres:5432/philo?sslmode=disable
+      PHILO_DATABASE_URL: postgres://${POSTGRES_USER:-philo}:${POSTGRES_PASSWORD:-philo}@postgres:5432/${POSTGRES_DB:-philo}?sslmode=disable
       PHILO_HTTP_ADDR: ":8080"
       PHILO_AUTH_CREDENTIALS: ${PHILO_AUTH_CREDENTIALS:-}
       PHILO_VAULT_KEY: ${PHILO_VAULT_KEY:-}
       PHILO_ALLOWED_ORIGINS: ${PHILO_ALLOWED_ORIGINS:-}
+      PHILO_LOG_LEVEL: ${PHILO_LOG_LEVEL:-info}
+      PHILO_LOG_FORMAT: ${PHILO_LOG_FORMAT:-json}
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

@@ -1,2 +1,8 @@
-.git
-**/*_test.go
+bin/
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+*.test
+philo-server

@@ -9,11 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yosuang/philo/server/internal/config"
 	pctx "github.com/yosuang/philo/server/internal/context"
 	"github.com/yosuang/philo/server/internal/domain"
 	"github.com/yosuang/philo/server/internal/store"
-	"github.com/yosuang/philo/server/internal/store/sqlite"
-	"github.com/yosuang/philo/server/internal/vault"
 )
 
 type stubSummarizer struct {
@@ -398,7 +397,7 @@ func BenchmarkAssemble120Turns(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	var totalCleared int
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		res := pctx.Assemble("You are Philo.", "HomeLab profile", skills, nil, history, cfg)
 		totalCleared += res.ClearedToolResults
 	}
@@ -407,21 +406,16 @@ func BenchmarkAssemble120Turns(b *testing.B) {
 	}
 }
 
-func openTestSQLite(tb testing.TB) *sqlite.Store {
+func openTestSQLite(tb testing.TB) store.Store {
 	tb.Helper()
-	key := []byte("0123456789abcdef0123456789abcdef")
-	v, err := vault.New(key)
-	if err != nil {
-		tb.Fatalf("vault.New: %v", err)
-	}
 	dbPath := filepath.Join(tb.TempDir(), "philo-context-test.db")
-	st, err := sqlite.Open(dbPath, v)
+	st, err := store.Open(stdctx.Background(), config.DatabaseConfig{
+		Driver:      config.DriverSQLite,
+		DSN:         dbPath,
+		AutoMigrate: true,
+	})
 	if err != nil {
-		tb.Fatalf("sqlite.Open: %v", err)
-	}
-	if err := st.Migrate(stdctx.Background()); err != nil {
-		_ = st.Close()
-		tb.Fatalf("st.Migrate: %v", err)
+		tb.Fatalf("store.Open: %v", err)
 	}
 	return st
 }

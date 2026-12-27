@@ -47,11 +47,21 @@ func ProceduralSkillPath(skill string) (string, error) {
 	return domain.NormalizeMemoryPath("/memories/procedural/" + trimmed + "/SKILL.md")
 }
 
+type TextSummarizer = pctx.TextSummarizer
+
+type Embedder interface {
+	Embed(ctx stdctx.Context, ownerID domain.OwnerID, texts []string) ([][]float32, error)
+}
+
+type Reranker interface {
+	Rerank(ctx stdctx.Context, ownerID domain.OwnerID, query string, docs []string, topN int) ([]int, error)
+}
+
 type Engine struct {
 	store      store.Store
-	embedder   domain.Embedder
-	reranker   domain.Reranker
-	summarizer domain.TextSummarizer
+	embedder   Embedder
+	reranker   Reranker
+	summarizer TextSummarizer
 
 	mu      sync.RWMutex
 	indices map[vectorIndexKey]*agentVectorIndex
@@ -59,9 +69,9 @@ type Engine struct {
 
 func NewEngine(
 	st store.Store,
-	embedder domain.Embedder,
-	reranker domain.Reranker,
-	summarizer domain.TextSummarizer,
+	embedder Embedder,
+	reranker Reranker,
+	summarizer TextSummarizer,
 ) *Engine {
 	return &Engine{
 		store:      st,

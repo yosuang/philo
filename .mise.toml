@@ -7,33 +7,137 @@
 [tools]
 go = "1.27.3"
 rust = "1.97.0"
+golangci-lint = "2.16.0"
+"aqua:sqlc-dev/sqlc" = "1.31.1"
+oapi-codegen = "2.9.0"
+
+[tasks."gen:api"]
+description = "Generate Go protocol models and Echo v5 routes from server/api/openapi.yaml"
+run = "go -C server generate ./api"
+
+[tasks."gen:sqlc"]
+description = "Generate PostgreSQL and SQLite store code from SQL queries and migrations"
+run = "sqlc -f server/sqlc.yaml generate"
+
+[tasks.gen]
+description = "Run all code generators (OpenAPI + sqlc)"
+depends = ["gen:api", "gen:sqlc"]
+
+[tasks."up:deps"]
+description = "Start shared local infrastructure dependencies (PostgreSQL with pgvector)"
+run = "docker compose up -d"
+
+[tasks."down:deps"]
+description = "Stop shared local infrastructure dependencies (preserving volumes)"
+run = "docker compose down"
 
 # mise run dev starts only the native desktop. It does not start Postgres,
-# the Go server, or Docker. The full stack is mise run stack. depends and
-# wait_for run only after a task exits, so they cannot order a database, a
-# server, and a desktop that stay up. Daemons stay up after the task exits.
-# scripts/dev.sh stack waits until each is ready, and on Ctrl-C or a failed
-# exit stops only the processes that run started.
+# the Go server, or Docker. The full stack is mise run stack.
 [tasks.dev]
 description = "Start the native desktop"
 raw = true
 run = "bash scripts/dev.sh"
 
 [tasks.stack]
-description = "Start Postgres, the Go server, and the native desktop"
+description = "Start the Go server and the native desktop"
 raw = true
 run = "bash scripts/dev.sh stack"
 
+[tasks."build:server"]
+description = "Build the Go server binary into server/bin/philo-server"
+run = 'go -C server build -trimpath -ldflags="-s -w" -o ./bin/philo-server ./cmd/philo-server'
+
+[tasks."build:desktop"]
+description = "Build the native desktop binary"
+run = "cargo build --manifest-path desktop/Cargo.toml"
+
 [tasks.build]
 description = "Build the Go server and the native desktop"
-run = [
-  "go -C server build -o philo-server .",
-  "cargo build --manifest-path desktop/Cargo.toml",
+depends = ["build:server", "build:desktop"]
+
+[tasks."check:go:lint"]
+description = "Run golangci-lint (including depguard layer boundaries)"
+dir = "server"
+sources = [
+  "go.mod",
+  "go.sum",
+  ".golangci.yml",
+  "api/**/*.go",
+  "cmd/**/*.go",
+  "e2e/**/*.go",
+  "internal/**/*.go",
+  "migrations/**/*.go",
+  "pkg/**/*.go",
 ]
+outputs = { auto = true }
+run = "golangci-lint run"
+
+[tasks."check:go:sqlc"]
+description = "Verify sqlc zero-drift across PostgreSQL and SQLite targets"
+sources = [
+  "server/sqlc.yaml",
+  "server/migrations/**/*.sql",
+  "server/internal/store/queries/**/*.sql",
+  "server/internal/store/pgdb/**/*.go",
+  "server/internal/store/sqlitedb/**/*.go",
+]
+outputs = { auto = true }
+run = "sqlc -f server/sqlc.yaml diff"
+
+[tasks."check:go:test"]
+description = "Run Go unit tests (including OpenAPI zero-drift checks)"
+sources = [
+  "server/go.mod",
+  "server/go.sum",
+  "server/api/**/*",
+  "server/cmd/**/*",
+  "server/internal/**/*",
+  "server/migrations/**/*",
+  "server/pkg/**/*",
+]
+outputs = { auto = true }
+run = "CGO_ENABLED=0 go -C server test ./api/... ./cmd/... ./internal/... ./migrations/... ./pkg/..."
+
+[tasks."check:go"]
+description = "Verify Go lint/depguard, sqlc zero-drift, and unit tests in parallel"
+depends = ["check:go:lint", "check:go:sqlc", "check:go:test"]
+
+[tasks."check:desktop"]
+description = "Test the native desktop library"
+sources = [
+  "desktop/Cargo.toml",
+  "desktop/Cargo.lock",
+  "desktop/src/**/*",
+]
+outputs = { auto = true }
+run = "cargo test --manifest-path desktop/Cargo.toml --lib"
+
+[tasks.check]
+description = "Run all fast offline verification checks (Go + Desktop) in parallel"
+depends = ["check:go", "check:desktop"]
+
+[tasks.lint]
+description = "Run golangci-lint across server/"
+dir = "server"
+run = "golangci-lint run"
+
+[tasks."lint:fast"]
+description = "Run fast-only golangci-lint analyzers across server/"
+dir = "server"
+run = "golangci-lint run --fast-only"
+
+[tasks.fmt]
+description = "Format Go source files under server/ with golangci-lint"
+dir = "server"
+run = "golangci-lint fmt"
 
 [tasks.test]
 description = "Test the Go server and the desktop library"
 run = [
-  "go -C server test ./...",
+  "CGO_ENABLED=0 go -C server test ./...",
   "cargo test --manifest-path desktop/Cargo.toml --lib",
 ]
+
+[tasks.e2e]
+description = "Run the Pass^5 reliability evaluation suite"
+run = "bash scripts/verify-reliability.sh"

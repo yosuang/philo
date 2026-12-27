@@ -9,27 +9,26 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/yosuang/philo/server/internal/config"
 	"github.com/yosuang/philo/server/internal/domain"
+	"github.com/yosuang/philo/server/internal/events"
 	"github.com/yosuang/philo/server/internal/hands"
-	"github.com/yosuang/philo/server/internal/hub"
 	"github.com/yosuang/philo/server/internal/llm"
 	"github.com/yosuang/philo/server/internal/memory"
 	"github.com/yosuang/philo/server/internal/policy"
 	"github.com/yosuang/philo/server/internal/runtime"
 	"github.com/yosuang/philo/server/internal/store"
-	"github.com/yosuang/philo/server/internal/store/sqlite"
 	"github.com/yosuang/philo/server/internal/vault"
 )
 
 type runtimeHarness struct {
 	ctx     context.Context
-	st      *sqlite.Store
-	hub     *hub.Hub
+	st      store.Store
+	hub     *events.Hub
 	hands   *hands.Registry
 	mem     *memory.Engine
 	rt      *runtime.Runtime
@@ -48,15 +47,17 @@ func newRuntimeHarness(t *testing.T, cfg runtime.Config, extraCoding hands.Codin
 		t.Fatal(err)
 	}
 	dbPath := filepath.Join(t.TempDir(), "runtime.db")
-	st, err := sqlite.Open(dbPath, v)
+	st, err := store.Open(context.Background(), config.DatabaseConfig{
+		Driver:      config.DriverSQLite,
+		DSN:         dbPath,
+		AutoMigrate: true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Migrate(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 
-	llmClient := llm.NewClient(nil, st.GetSecret)
+	secrets := runtime.NewSecretBox(st, v)
+	llmClient := llm.NewClient(nil, secrets.Get)
 	resolver := runtime.ResolveRoleBinding(st)
 	router := llm.NewRoleRouter(llmClient, resolver)
 	emb, rer, sum := runtime.NewMemoryAdapters(router, resolver)
@@ -66,7 +67,7 @@ func newRuntimeHarness(t *testing.T, cfg runtime.Config, extraCoding hands.Codin
 	if extraCoding != nil {
 		handsReg.RegisterCoding(extraCoding)
 	}
-	wsHub := hub.New(nil)
+	wsHub := events.NewHub(nil, nil)
 
 	workDir := filepath.Join(t.TempDir(), "workspaces")
 	if cfg.WorkspaceBaseDir == "" {
@@ -537,7 +538,6 @@ func TestNonBlockingTaintedDeferredApprovalFlow(t *testing.T) {
 }
 
 type mockCodingHand struct {
-	mu     sync.Mutex
 	events chan hands.CodingTaskEvent
 }
 

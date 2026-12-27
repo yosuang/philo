@@ -38,7 +38,7 @@ func isValidHeaderKey(k string) bool {
 	if k == "" || hasHeaderInjection(k) {
 		return false
 	}
-	for i := 0; i < len(k); i++ {
+	for i := range len(k) {
 		ch := k[i]
 		if ch <= ' ' || ch >= 0x7f || ch == ':' {
 			return false
@@ -57,7 +57,7 @@ func parseAndValidateBaseURL(raw string, allowPlainHTTP bool) (*url.URL, error) 
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil {
-		return nil, fmt.Errorf("%w: invalid base url: %v", domain.ErrInvalidInput, err)
+		return nil, fmt.Errorf("%w: invalid base url: %w", domain.ErrInvalidInput, err)
 	}
 	if u.Host == "" {
 		return nil, fmt.Errorf("%w: base url missing host", domain.ErrInvalidInput)
@@ -200,10 +200,10 @@ func (rt *endpointRoundTripper) RoundTrip(req *http.Request) (*http.Response, er
 	switch rt.mode {
 	case authModeAnthropic:
 		if rt.secret != "" {
-			cloned.Header.Set("x-api-key", rt.secret)
+			cloned.Header.Set("X-Api-Key", rt.secret)
 		}
-		if cloned.Header.Get("anthropic-version") == "" {
-			cloned.Header.Set("anthropic-version", "2023-06-01")
+		if cloned.Header.Get("Anthropic-Version") == "" {
+			cloned.Header.Set("Anthropic-Version", "2023-06-01")
 		}
 	case authModeBearer:
 		if rt.secret != "" {
@@ -213,9 +213,9 @@ func (rt *endpointRoundTripper) RoundTrip(req *http.Request) (*http.Response, er
 		if rt.secret != "" {
 			cloned.Header.Set("Authorization", "Bearer "+rt.secret)
 			if rt.dialect == domain.DialectAnthropicMessages {
-				cloned.Header.Set("x-api-key", rt.secret)
-				if cloned.Header.Get("anthropic-version") == "" {
-					cloned.Header.Set("anthropic-version", "2023-06-01")
+				cloned.Header.Set("X-Api-Key", rt.secret)
+				if cloned.Header.Get("Anthropic-Version") == "" {
+					cloned.Header.Set("Anthropic-Version", "2023-06-01")
 				}
 			}
 		}
@@ -287,4 +287,3 @@ func (s *sseReader) next() (data []byte, isErrorEvent bool, ok bool) {
 func (s *sseReader) err() error {
 	return s.scn.Err()
 }
-

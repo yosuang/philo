@@ -1,0 +1,779 @@
+openapi: 3.0.3
+info:
+  title: Philo Server API
+  version: 1.0.0
+  description: HTTP and WebSocket API contract for Philo personal agent server.
+servers:
+  - url: http://127.0.0.1:8080
+paths:
+  /v1/health:
+    get:
+      operationId: getHealth
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "503":
+          description: Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /v1/hands:
+    get:
+      operationId: getHands
+      responses:
+        "200":
+          description: Registered hand drivers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HandsCatalog"
+
+  /v1/secrets/{id}:
+    put:
+      operationId: putSecret
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutSecretRequest"
+      responses:
+        "200":
+          description: Secret stored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PutSecretResponse"
+    delete:
+      operationId: deleteSecret
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Secret deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteSecretResponse"
+
+  /v1/model-endpoints:
+    get:
+      operationId: listModelEndpoints
+      responses:
+        "200":
+          description: Model endpoints
+          content:
+            application/json:
+              schema:
+                type: object
+    post:
+      operationId: createModelEndpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ModelEndpointRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/model-endpoints/{id}:
+    put:
+      operationId: putModelEndpoint
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ModelEndpointRequest"
+      responses:
+        "200":
+          description: Upserted
+          content:
+            application/json:
+              schema:
+                type: object
+    delete:
+      operationId: deleteModelEndpoint
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteModelEndpointResponse"
+
+  /v1/model-endpoints/{id}/models:
+    get:
+      operationId: listEndpointModels
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Discovered models
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/role-bindings:
+    get:
+      operationId: getRoleBindings
+      responses:
+        "200":
+          description: Role bindings
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/role-bindings/{role}:
+    put:
+      operationId: putRoleBinding
+      parameters:
+        - name: role
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutRoleBindingRequest"
+      responses:
+        "200":
+          description: Updated binding
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/agents:
+    get:
+      operationId: listAgents
+      responses:
+        "200":
+          description: Agents list
+          content:
+            application/json:
+              schema:
+                type: object
+    post:
+      operationId: createAgent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAgentRequest"
+      responses:
+        "201":
+          description: Created agent
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/agents/{id}:
+    get:
+      operationId: getAgent
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Agent
+          content:
+            application/json:
+              schema:
+                type: object
+    patch:
+      operationId: patchAgent
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchAgentRequest"
+      responses:
+        "200":
+          description: Updated agent
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/agents/{id}/conversation:
+    get:
+      operationId: getDefaultConversation
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Default conversation session
+          content:
+            application/json:
+              schema:
+                type: object
+    post:
+      operationId: openDefaultConversation
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Default conversation session
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/agents/{id}/sessions:
+    post:
+      operationId: createSession
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "201":
+          description: Created session
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/sessions/{id}:
+    get:
+      operationId: getSession
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Session
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/sessions/{id}/messages:
+    get:
+      operationId: listMessages
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Session messages
+          content:
+            application/json:
+              schema:
+                type: object
+    post:
+      operationId: postMessage
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Message accepted
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/sessions/{id}/snapshot:
+    get:
+      operationId: getSessionSnapshot
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Session snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/sessions/{id}/events:
+    get:
+      operationId: listSessionEvents
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Business events
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/sessions/{id}/business-events:
+    get:
+      operationId: listSessionBusinessEvents
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Business events
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/sessions/{id}/cancel:
+    post:
+      operationId: cancelSession
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Cancel result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CancelSessionResponse"
+
+  /v1/sessions/{id}/compact:
+    post:
+      operationId: compactSession
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompactSessionRequest"
+      responses:
+        "200":
+          description: Compaction result
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/sessions/{id}/approvals:
+    get:
+      operationId: listSessionApprovals
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Approvals list
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/approvals/{id}/decision:
+    post:
+      operationId: decideApproval
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DecideApprovalRequest"
+      responses:
+        "200":
+          description: Approval decision applied
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/approvals/{id}/replace:
+    post:
+      operationId: replaceApproval
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Approval replaced
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/sessions/{id}/hand-tasks:
+    get:
+      operationId: listSessionHandTasks
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Hand tasks list
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/sessions/{id}/timers:
+    get:
+      operationId: listSessionTimers
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Timers list
+          content:
+            application/json:
+              schema:
+                type: object
+    post:
+      operationId: createSessionTimer
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTimerRequest"
+      responses:
+        "201":
+          description: Timer created
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/timers/{id}:
+    delete:
+      operationId: deleteTimer
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Timer deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteTimerResponse"
+
+  /v1/agents/{id}/memories:
+    get:
+      operationId: getAgentMemories
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Memory file or listing
+          content:
+            application/json:
+              schema:
+                type: object
+    put:
+      operationId: putAgentMemory
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutMemoryRequest"
+      responses:
+        "200":
+          description: Stored memory file
+          content:
+            application/json:
+              schema:
+                type: object
+    delete:
+      operationId: deleteAgentMemory
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      responses:
+        "200":
+          description: Deleted memory file
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteMemoryResponse"
+
+  /v1/agents/{id}/memories/search:
+    post:
+      operationId: searchAgentMemories
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchMemoriesRequest"
+      responses:
+        "200":
+          description: Search results
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/agents/{id}/memories/consolidate:
+    post:
+      operationId: consolidateAgentMemories
+      parameters:
+        - $ref: "#/components/parameters/PathID"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConsolidateMemoriesRequest"
+      responses:
+        "200":
+          description: Consolidation result
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/events:
+    get:
+      operationId: streamEvents
+      responses:
+        "101":
+          description: WebSocket upgrade
+
+components:
+  parameters:
+    PathID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, driver]
+      properties:
+        status:
+          type: string
+        driver:
+          type: string
+
+    HandsCatalog:
+      type: object
+      required: [sandboxDrivers, codingDrivers]
+      properties:
+        sandboxDrivers:
+          type: array
+          items:
+            type: string
+        codingDrivers:
+          type: array
+          items:
+            type: string
+
+    PutSecretRequest:
+      type: object
+      required: [value]
+      properties:
+        value:
+          type: string
+
+    PutSecretResponse:
+      type: object
+      required: [secretId, stored]
+      properties:
+        secretId:
+          type: string
+        stored:
+          type: boolean
+
+    DeleteSecretResponse:
+      type: object
+      required: [secretId, deleted]
+      properties:
+        secretId:
+          type: string
+        deleted:
+          type: boolean
+
+    ModelEndpointRequest:
+      type: object
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        dialect:
+          type: string
+        baseUrl:
+          type: string
+        apiKeySecretId:
+          type: string
+        staticHeaders:
+          type: object
+          additionalProperties:
+            type: string
+        sessionHeaderName:
+          type: string
+        allowPlainHttp:
+          type: boolean
+
+    DeleteModelEndpointResponse:
+      type: object
+      required: [endpointId, deleted]
+      properties:
+        endpointId:
+          type: string
+        deleted:
+          type: boolean
+
+    PutRoleBindingRequest:
+      type: object
+      required: [endpointId, modelId]
+      properties:
+        endpointId:
+          type: string
+        modelId:
+          type: string
+
+    CreateAgentRequest:
+      type: object
+      required: [name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        instructions:
+          type: string
+        defaultModelId:
+          type: string
+        sandboxDriver:
+          type: string
+        codingDriver:
+          type: string
+
+    PatchAgentRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          x-go-type-skip-optional-pointer: false
+        instructions:
+          type: string
+          x-go-type-skip-optional-pointer: false
+        defaultModelId:
+          type: string
+          x-go-type-skip-optional-pointer: false
+        sandboxDriver:
+          type: string
+          x-go-type-skip-optional-pointer: false
+        codingDriver:
+          type: string
+          x-go-type-skip-optional-pointer: false
+
+    CancelSessionResponse:
+      type: object
+      required: [sessionId, canceled]
+      properties:
+        sessionId:
+          type: string
+        canceled:
+          type: boolean
+
+    CompactSessionRequest:
+      type: object
+      properties:
+        keepRecentTurns:
+          type: integer
+
+    DecideApprovalRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+
+    CreateTimerRequest:
+      type: object
+      required: [name, prompt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        cronExpr:
+          type: string
+        delaySeconds:
+          type: integer
+        nextFireAt:
+          type: string
+          format: date-time
+          x-go-type-skip-optional-pointer: false
+        prompt:
+          type: string
+        enabled:
+          type: boolean
+          x-go-type-skip-optional-pointer: false
+
+    DeleteTimerResponse:
+      type: object
+      required: [timerId, deleted]
+      properties:
+        timerId:
+          type: string
+        deleted:
+          type: boolean
+
+    PutMemoryRequest:
+      type: object
+      required: [path, content]
+      properties:
+        path:
+          type: string
+        layer:
+          type: string
+        content:
+          type: string
+
+    DeleteMemoryResponse:
+      type: object
+      required: [path, deleted]
+      properties:
+        path:
+          type: string
+        deleted:
+          type: boolean
+
+    SearchMemoriesRequest:
+      type: object
+      required: [query]
+      properties:
+        query:
+          type: string
+        limit:
+          type: integer
+
+    ConsolidateMemoriesRequest:
+      type: object
+      properties:
+        sessionId:
+          type: string
+        day:
+          type: string
