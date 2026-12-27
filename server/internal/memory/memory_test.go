@@ -2,7 +2,6 @@ package memory_test
 
 import (
 	stdctx "context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,12 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yosuang/philo/server/internal/config"
 	pctx "github.com/yosuang/philo/server/internal/context"
 	"github.com/yosuang/philo/server/internal/domain"
 	"github.com/yosuang/philo/server/internal/memory"
 	"github.com/yosuang/philo/server/internal/store"
-	"github.com/yosuang/philo/server/internal/store/sqlite"
-	"github.com/yosuang/philo/server/internal/vault"
 )
 
 const testEmbedDim = 1536
@@ -92,7 +90,7 @@ func (r *keywordReranker) Rerank(_ stdctx.Context, _ domain.OwnerID, _ string, d
 		topN = len(scored)
 	}
 	order := make([]int, topN)
-	for i := 0; i < topN; i++ {
+	for i := range topN {
 		order[i] = scored[i].idx
 	}
 	return order, nil
@@ -219,7 +217,7 @@ func TestMemoryTreeChunkingSkillCatalogAndRerank(t *testing.T) {
 		t.Fatalf("expected 1 contextual document summary call, got %d", sum.docContextCalls)
 	}
 
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		_, err := eng.WriteFile(
 			ctx,
 			owner,
@@ -329,7 +327,7 @@ func TestEndToEnd120TurnContextCompactionAndMemoryConsolidation(t *testing.T) {
 		t.Fatalf("WriteFile skill: %v", err)
 	}
 
-	for idx := 0; idx < 15; idx++ {
+	for idx := range 15 {
 		if _, err := eng.WriteFile(
 			ctx,
 			ownerA,
@@ -543,7 +541,7 @@ func TestConcurrentSearchAndWriteSafety(t *testing.T) {
 	}
 
 	eng := memory.NewEngine(st, hashEmbedder{dim: 256}, nil, nil)
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		if _, err := eng.WriteFile(
 			ctx,
 			owner,
@@ -561,9 +559,9 @@ func TestConcurrentSearchAndWriteSafety(t *testing.T) {
 	}
 
 	errCh := make(chan error, 16)
-	for g := 0; g < 6; g++ {
+	for g := range 6 {
 		go func(worker int) {
-			for iter := 0; iter < 15; iter++ {
+			for range 15 {
 				hits, err := eng.Search(ctx, owner, agent.ID, "HomeLab service mesh port", 3)
 				if err != nil {
 					errCh <- err
@@ -578,9 +576,9 @@ func TestConcurrentSearchAndWriteSafety(t *testing.T) {
 			errCh <- nil
 		}(g)
 	}
-	for w := 0; w < 2; w++ {
+	for w := range 2 {
 		go func(writer int) {
-			for iter := 0; iter < 6; iter++ {
+			for iter := range 6 {
 				_, err := eng.WriteFile(
 					ctx,
 					owner,
@@ -598,7 +596,7 @@ func TestConcurrentSearchAndWriteSafety(t *testing.T) {
 		}(w)
 	}
 
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		if err := <-errCh; err != nil {
 			t.Fatalf("concurrent operation failed: %v", err)
 		}
@@ -634,7 +632,7 @@ func BenchmarkHybridRetrievalAndAssemble(b *testing.B) {
 	}
 	targetVec := targetVecs[0]
 
-	for fIdx := 0; fIdx < totalFiles; fIdx++ {
+	for fIdx := range totalFiles {
 		filePath := fmt.Sprintf("/memories/semantic/corpus-%03d.md", fIdx)
 		if _, err := st.PutMemoryFile(ctx, domain.MemoryFile{
 			Path:    filePath,
@@ -647,7 +645,7 @@ func BenchmarkHybridRetrievalAndAssemble(b *testing.B) {
 		}
 
 		chunks := make([]domain.MemoryChunk, chunksPerFile)
-		for cIdx := 0; cIdx < chunksPerFile; cIdx++ {
+		for cIdx := range chunksPerFile {
 			globalIdx := fIdx*chunksPerFile + cIdx
 			prefix := fmt.Sprintf("[file: %s | layer: semantic | section: Section %d]", filePath, cIdx/10)
 			content := fmt.Sprintf("Subsystem telemetry record %d tracks node latency, disk IOPS, and scheduled scrub window %d.", globalIdx, globalIdx%97)
@@ -719,7 +717,7 @@ func BenchmarkHybridRetrievalAndAssemble(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		totalHits := 0
-		for i := 0; i < b.N; i++ {
+		for i := range b.N {
 			t0 := time.Now()
 			hits, err := eng.Search(ctx, owner, agent.ID, "HomeLab NAS backup key rotation port 49152 retention 14 days", 5)
 			durations[i] = time.Since(t0)
@@ -746,7 +744,7 @@ func BenchmarkHybridRetrievalAndAssemble(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		totalMessages := 0
-		for i := 0; i < b.N; i++ {
+		for range b.N {
 			assembled := pctx.Assemble(agent.Instructions, "# Working Profile\nPort 49152", skills, nil, history, cfg)
 			if assembled.ClearedToolResults == 0 {
 				b.Fatalf("expected non-zero cleared tool results")
@@ -763,7 +761,7 @@ func deterministicUnitVector(seed uint64, dim int) []float32 {
 	vec := make([]float32, dim)
 	state := seed*6364136223846793005 + 1442695040888963407
 	var normSq float64
-	for i := 0; i < dim; i++ {
+	for i := range dim {
 		state ^= state >> 12
 		state ^= state << 25
 		state ^= state >> 27
@@ -778,23 +776,16 @@ func deterministicUnitVector(seed uint64, dim int) []float32 {
 	return vec
 }
 
-func openMemoryTestSQLite(tb testing.TB) *sqlite.Store {
+func openMemoryTestSQLite(tb testing.TB) store.Store {
 	tb.Helper()
-	var key [32]byte
-	binary.LittleEndian.PutUint64(key[0:8], 0x1122334455667788)
-	binary.LittleEndian.PutUint64(key[8:16], 0x99aabbccddeeff00)
-	v, err := vault.New(key[:])
-	if err != nil {
-		tb.Fatalf("vault.New: %v", err)
-	}
 	dbPath := filepath.Join(tb.TempDir(), "philo-memory-test.db")
-	st, err := sqlite.Open(dbPath, v)
+	st, err := store.Open(stdctx.Background(), config.DatabaseConfig{
+		Driver:      config.DriverSQLite,
+		DSN:         dbPath,
+		AutoMigrate: true,
+	})
 	if err != nil {
-		tb.Fatalf("sqlite.Open: %v", err)
-	}
-	if err := st.Migrate(stdctx.Background()); err != nil {
-		_ = st.Close()
-		tb.Fatalf("st.Migrate: %v", err)
+		tb.Fatalf("store.Open: %v", err)
 	}
 	return st
 }

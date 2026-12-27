@@ -19,7 +19,7 @@ func clearStaleToolResults(messages []domain.Message, keepRecentTurns int, minCl
 	cutoffIdx := turnStarts[len(turnStarts)-keepRecentTurns]
 	cleared := 0
 
-	for i := 0; i < cutoffIdx; i++ {
+	for i := range cutoffIdx {
 		parts := messages[i].Parts
 		for j := range parts {
 			tr := parts[j].ToolResult

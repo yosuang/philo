@@ -172,11 +172,12 @@ func repairTruncatedObject(src string) string {
 				buf = append(buf, '"')
 				if len(stack) > 0 {
 					top := &stack[len(stack)-1]
-					if stringIsKey {
+					switch {
+					case stringIsKey:
 						top.phase = phaseObjAfterKey
-					} else if top.opener == '{' {
+					case top.opener == '{':
 						top.phase = phaseObjAfterValue
-					} else {
+					default:
 						top.phase = phaseArrAfterValue
 					}
 				}
@@ -315,11 +316,12 @@ func repairTruncatedObject(src string) string {
 		buf = append(buf, '"')
 		if len(stack) > 0 {
 			top := &stack[len(stack)-1]
-			if stringIsKey {
+			switch {
+			case stringIsKey:
 				top.phase = phaseObjAfterKey
-			} else if top.opener == '{' {
+			case top.opener == '{':
 				top.phase = phaseObjAfterValue
-			} else {
+			default:
 				top.phase = phaseArrAfterValue
 			}
 		}
@@ -374,11 +376,11 @@ func repairAtom(raw string) string {
 	switch {
 	case raw == "true" || raw == "false" || raw == "null":
 		return raw
-	case strings.HasPrefix("true", raw):
+	case isLiteralPrefix(raw, "true"):
 		return "true"
-	case strings.HasPrefix("false", raw):
+	case isLiteralPrefix(raw, "false"):
 		return "false"
-	case strings.HasPrefix("null", raw):
+	case isLiteralPrefix(raw, "null"):
 		return "null"
 	}
 	if json.Valid([]byte(raw)) {
@@ -391,11 +393,15 @@ func repairAtom(raw string) string {
 	return "null"
 }
 
+func isLiteralPrefix(candidate, literal string) bool {
+	return len(candidate) > 0 && len(candidate) <= len(literal) && literal[:len(candidate)] == candidate
+}
+
 func isHex4(s string) bool {
 	if len(s) != 4 {
 		return false
 	}
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		c := s[i]
 		isDigit := c >= '0' && c <= '9'
 		isLower := c >= 'a' && c <= 'f'
@@ -406,4 +412,3 @@ func isHex4(s string) bool {
 	}
 	return true
 }
-

@@ -14,6 +14,7 @@ import (
 	ooption "github.com/openai/openai-go/v4/option"
 	"github.com/openai/openai-go/v4/responses"
 	"github.com/openai/openai-go/v4/shared"
+
 	"github.com/yosuang/philo/server/internal/domain"
 )
 
@@ -549,7 +550,7 @@ func buildOpenAIResponsesParams(req TurnRequest) responses.ResponseNewParams {
 	}
 
 	params := responses.ResponseNewParams{
-		Model: shared.ResponsesModel(req.ModelID),
+		Model: req.ModelID,
 		Store: openai.Bool(false),
 		Input: responses.ResponseNewParamsInputUnion{
 			OfInputItemList: items,

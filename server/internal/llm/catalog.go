@@ -12,12 +12,13 @@ import (
 
 	"charm.land/catwalk/v3/pkg/catwalk"
 	"charm.land/catwalk/v3/pkg/embedded"
+
 	"github.com/yosuang/philo/server/internal/domain"
 )
 
 type catwalkIndex struct {
-	byID   map[string]domain.ModelCapabilities
-	keys   []string
+	byID map[string]domain.ModelCapabilities
+	keys []string
 }
 
 var loadCatwalkIndex = sync.OnceValue(func() *catwalkIndex {
@@ -88,7 +89,7 @@ func stripDateSuffix(id string) string {
 }
 
 func isAllDigits(s string) bool {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if s[i] < '0' || s[i] > '9' {
 			return false
 		}

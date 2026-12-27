@@ -12,6 +12,7 @@ import (
 
 	anthropic "github.com/anthropics/anthropic-sdk-go/v2"
 	aoption "github.com/anthropics/anthropic-sdk-go/v2/option"
+
 	"github.com/yosuang/philo/server/internal/domain"
 )
 
@@ -536,7 +537,7 @@ func buildAnthropicMessageParams(req TurnRequest) anthropic.MessageNewParams {
 	}
 
 	params := anthropic.MessageNewParams{
-		Model:     anthropic.Model(req.ModelID),
+		Model:     req.ModelID,
 		MaxTokens: maxTokens,
 		Messages:  messages,
 		System:    sysBlocks,

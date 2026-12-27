@@ -31,4 +31,4 @@ export PATH="$(dirname "$GO_BIN"):${PATH}"
 printf '==> Using Go toolchain: %s (%s)\n' "$GO_BIN" "$("$GO_BIN" version)"
 printf '==> Running Philo pass^5 reliability suite (4 scenarios x 5 isolated trials = 20 runs)...\n\n'
 
-CGO_ENABLED=0 "$GO_BIN" -C "$REPO_ROOT/server" test -v -count=1 -run TestPassPowerFiveReliabilitySuite ./internal/eval
+CGO_ENABLED=0 "$GO_BIN" -C "$REPO_ROOT/server" test -v -count=1 -run TestPassPowerFiveReliabilitySuite ./e2e

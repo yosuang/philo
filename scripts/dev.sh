@@ -156,7 +156,7 @@ done <"$run_dir/auth.env"
 perl -MPOSIX=setsid -e '
   setsid() or die $!; delete @ENV{qw(PHILO_ACTOR_TOKEN PHILO_DATABASE_URL)}; exec @ARGV or die $!;
 ' -- env PHILO_DATA_DIR="$data_dir" PHILO_HTTP_ADDR="127.0.0.1:8080" PHILO_AUTH_CREDENTIALS="$auth_creds" \
-  go -C "$root/server" run . &
+  go -C "$root/server" run ./cmd/philo-server &
 server_pid=$!
 auth_creds=""
 

@@ -321,7 +321,7 @@ func (idx *agentVectorIndex) searchTopK(queryUnit []float32, k int) []domain.Mem
 	perWorkerHeaps := make([][]heapItem, workers)
 	chunkSpan := (n + workers - 1) / workers
 	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
+	for w := range workers {
 		start := w * chunkSpan
 		if start >= n {
 			break
@@ -604,12 +604,13 @@ func splitSectionIntoChunks(body string, softMin int, hardMax int) []string {
 			}
 			subPieces := splitOversizedBlock(para, hardMax)
 			for _, sp := range subPieces {
-				if current.Len() == 0 {
+				switch {
+				case current.Len() == 0:
 					current.WriteString(sp)
-				} else if current.Len()+1+len(sp) <= hardMax {
+				case current.Len()+1+len(sp) <= hardMax:
 					current.WriteByte('\n')
 					current.WriteString(sp)
-				} else {
+				default:
 					flush()
 					current.WriteString(sp)
 				}
@@ -669,12 +670,13 @@ func splitOversizedBlock(block string, hardMax int) []string {
 			out = append(out, splitLongLine(line, hardMax)...)
 			continue
 		}
-		if current.Len() == 0 {
+		switch {
+		case current.Len() == 0:
 			current.WriteString(line)
-		} else if current.Len()+1+len(line) <= hardMax {
+		case current.Len()+1+len(line) <= hardMax:
 			current.WriteByte('\n')
 			current.WriteString(line)
-		} else {
+		default:
 			flush()
 			current.WriteString(line)
 		}

@@ -138,7 +138,7 @@ func doRemoteJSON(
 	if reqPayload != nil {
 		encoded, err := json.Marshal(reqPayload)
 		if err != nil {
-			return fmt.Errorf("%w: %v", domain.ErrInvalidInput, err)
+			return fmt.Errorf("%w: %w", domain.ErrInvalidInput, err)
 		}
 		bodyReader = bytes.NewReader(encoded)
 	}

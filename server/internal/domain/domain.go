@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -407,16 +406,4 @@ type HandTask struct {
 	ResultJSON     string         `json:"resultJson,omitempty"`
 	CreatedAt      time.Time      `json:"createdAt"`
 	UpdatedAt      time.Time      `json:"updatedAt"`
-}
-
-type TextSummarizer interface {
-	Summarize(ctx context.Context, ownerID OwnerID, systemPrompt, input string) (string, error)
-}
-
-type Embedder interface {
-	Embed(ctx context.Context, ownerID OwnerID, texts []string) ([][]float32, error)
-}
-
-type Reranker interface {
-	Rerank(ctx context.Context, ownerID OwnerID, query string, docs []string, topN int) ([]int, error)
 }

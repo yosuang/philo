@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"charm.land/catwalk/v3/pkg/embedded"
+
 	"github.com/yosuang/philo/server/internal/domain"
 )
 
@@ -1048,8 +1049,7 @@ func TestZeroGatewayBrandLeakage(t *testing.T) {
 			if !d.Type().IsRegular() {
 				return nil
 			}
-			fi, err := d.Info()
-			if err != nil || fi.Size() > 4<<20 {
+			if !shouldScanBrandFile(d) {
 				return nil
 			}
 			data, err := os.ReadFile(path)
@@ -1072,6 +1072,11 @@ func TestZeroGatewayBrandLeakage(t *testing.T) {
 	if scannedFiles == 0 {
 		t.Fatal("expected TestZeroGatewayBrandLeakage to scan files, scanned 0")
 	}
+}
+
+func shouldScanBrandFile(d fs.DirEntry) bool {
+	fi, err := d.Info()
+	return err == nil && fi.Size() <= 4<<20
 }
 
 type staticSSERoundTripper struct {
@@ -1175,7 +1180,7 @@ func BenchmarkWireDrivers(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 
-			for i := 0; i < b.N; i++ {
+			for range b.N {
 				textChunks := 0
 				textBytes := 0
 				err := client.StreamTurn(context.Background(), ep, req, func(ev StreamEvent) error {

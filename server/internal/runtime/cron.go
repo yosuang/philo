@@ -10,13 +10,13 @@ import (
 )
 
 type cronSpec struct {
-	minutes  [60]bool
-	hours    [24]bool
-	dom      [32]bool
-	months   [13]bool
-	dow      [7]bool
-	domWild  bool
-	dowWild  bool
+	minutes [60]bool
+	hours   [24]bool
+	dom     [32]bool
+	months  [13]bool
+	dow     [7]bool
+	domWild bool
+	dowWild bool
 }
 
 func ValidateCronExpr(expr string) error {
@@ -115,7 +115,7 @@ func parseCronSpec(expr string) (cronSpec, error) {
 	if err := parseCronField(fields[4], 0, 7, dowRaw[:], true); err != nil {
 		return cronSpec{}, err
 	}
-	for i := 0; i < 7; i++ {
+	for i := range 7 {
 		spec.dow[i] = dowRaw[i]
 	}
 	if dowRaw[7] {

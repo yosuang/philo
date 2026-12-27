@@ -16,6 +16,7 @@ import (
 	openai "github.com/openai/openai-go/v4"
 	ooption "github.com/openai/openai-go/v4/option"
 	"github.com/openai/openai-go/v4/shared"
+
 	"github.com/yosuang/philo/server/internal/domain"
 )
 
@@ -95,15 +96,15 @@ func (openAIChatDriver) streamTurn(
 	}
 
 	var (
-		toolAccs      []chatToolAcc
-		thinkBuf      strings.Builder
-		hasThinking   bool
-		thinkingDone  bool
-		upstreamModel = req.ModelID
-		stopReason    = StopEndTurn
-		usage         Usage
-		hasUsage      bool
-		chunk         chatSSEChunk
+		toolAccs       []chatToolAcc
+		thinkBuf       strings.Builder
+		hasThinking    bool
+		thinkingDone   bool
+		upstreamModel  = req.ModelID
+		stopReason     = StopEndTurn
+		usage          Usage
+		hasUsage       bool
+		chunk          chatSSEChunk
 		choicesBacking = make([]chatSSEChoice, 0, 2)
 	)
 
@@ -406,7 +407,7 @@ func buildOpenAIChatParams(req TurnRequest) openai.ChatCompletionNewParams {
 	}
 
 	params := openai.ChatCompletionNewParams{
-		Model:    shared.ChatModel(req.ModelID),
+		Model:    req.ModelID,
 		Messages: msgs,
 		StreamOptions: openai.ChatCompletionStreamOptionsParam{
 			IncludeUsage: openai.Bool(true),
@@ -481,7 +482,7 @@ func (c *Client) Embed(ctx context.Context, ep domain.ModelEndpoint, modelID str
 		ooption.WithMaxRetries(0),
 	)
 	res, err := svc.New(ctx, openai.EmbeddingNewParams{
-		Model:          openai.EmbeddingModel(modelID),
+		Model:          modelID,
 		Input:          openai.EmbeddingNewParamsInputUnion{OfArrayOfStrings: texts},
 		EncodingFormat: openai.EmbeddingNewParamsEncodingFormatFloat,
 	})

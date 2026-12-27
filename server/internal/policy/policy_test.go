@@ -360,7 +360,7 @@ func BenchmarkPolicyGate(b *testing.B) {
 
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		dec := gate.Evaluate(inv)
 		if dec.Kind != policy.DecisionDeferApproval || dec.ArgumentsHash == "" {
 			b.Fatalf("unexpected decision: %+v", dec)
@@ -385,7 +385,7 @@ func BenchmarkPolicyGateWorkspacePath(b *testing.B) {
 
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		dec := gate.Evaluate(inv)
 		if dec.Kind != policy.DecisionAllow || dec.ArgumentsHash == "" {
 			b.Fatalf("unexpected decision: %+v", dec)

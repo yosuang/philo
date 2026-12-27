@@ -223,7 +223,7 @@ func VerifyWorkspacePath(workspaceRoot, candidate string) (string, error) {
 
 	absRoot, err := filepath.Abs(workspaceRoot)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", domain.ErrInvalidInput, err)
+		return "", fmt.Errorf("%w: %w", domain.ErrInvalidInput, err)
 	}
 	resolvedRoot, err := resolvePathAncestors(absRoot, 0)
 	if err != nil {
@@ -261,7 +261,7 @@ func resolvePathAncestors(absPath string, hops int) (string, error) {
 			if info.Mode()&os.ModeSymlink != 0 {
 				target, linkErr := os.Readlink(cur)
 				if linkErr != nil {
-					return "", fmt.Errorf("%w: %v", domain.ErrForbidden, linkErr)
+					return "", fmt.Errorf("%w: %w", domain.ErrForbidden, linkErr)
 				}
 				if !filepath.IsAbs(target) {
 					resolvedParent, parentErr := resolvePathAncestors(filepath.Dir(cur), hops+1)
@@ -275,12 +275,12 @@ func resolvePathAncestors(absPath string, hops int) (string, error) {
 			}
 			resolvedBase, evalErr := filepath.EvalSymlinks(cur)
 			if evalErr != nil {
-				return "", fmt.Errorf("%w: %v", domain.ErrForbidden, evalErr)
+				return "", fmt.Errorf("%w: %w", domain.ErrForbidden, evalErr)
 			}
 			return appendReversedTail(resolvedBase, tail), nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("%w: %v", domain.ErrForbidden, err)
+			return "", fmt.Errorf("%w: %w", domain.ErrForbidden, err)
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
