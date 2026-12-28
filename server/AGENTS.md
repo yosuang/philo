@@ -18,4 +18,4 @@
 
 - After editing `api/openapi.yaml`: run `mise run gen:api` (`go -C server generate ./api`).
 - After editing `migrations/{postgres,sqlite}/00001_init.sql` or `internal/store/queries/{postgres,sqlite}/`: run `mise run gen:sqlc` (`sqlc -f server/sqlc.yaml generate`).
-- Verification: `mise run check:go` (`golangci-lint`, `sqlc diff`, `go test`) and `mise run e2e` (Pass^5 reliability suite).
+- Verification: `mise run check:server` (`golangci-lint`, `sqlc diff`, `go test`) and `mise run e2e` (Pass^5 reliability suite).
