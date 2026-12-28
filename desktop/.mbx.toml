@@ -1,0 +1,13 @@
+# Workspace-level build cache policy for mr-boxington (mbx).
+# Machine-specific settings (disk budgets, CPU reservation, eviction order)
+# belong in global config via `mbx settings set ...`.
+
+build_script_execution = true
+cc = true
+
+[linker]
+default = "system"
+
+[linker.profiles.dev]
+x86_64-unknown-linux-gnu = "rust-lld"
+aarch64-unknown-linux-gnu = "rust-lld"
