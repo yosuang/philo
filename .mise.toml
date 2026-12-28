@@ -1,9 +1,3 @@
-# Rust 1.97.0 is the earliest stable release that covers the features
-# nsh-core 0.4.0 calls. if-let guards on match arms stabilized in 1.95.0,
-# and <integer>::isolate_lowest_one stabilized in 1.97.0. gtk4 0.11.5 and
-# the other gtk-rs 0.22 crates declare rust-version 1.92, which is not
-# enough for that crate. Edition 2024 needs 1.85 or newer, and there is no
-# rust-toolchain file.
 [tools]
 go = "1.27.3"
 rust = { version = "1.101.0", mr_boxington = true }
@@ -12,133 +6,105 @@ golangci-lint = "2.16.0"
 "aqua:sqlc-dev/sqlc" = "1.31.1"
 oapi-codegen = "2.9.0"
 
-[tasks."gen:api"]
-description = "Generate Go protocol models and Echo v5 routes from server/api/openapi.yaml"
-run = "go -C server generate ./api"
-
-[tasks."gen:sqlc"]
-description = "Generate PostgreSQL and SQLite store code from SQL queries and migrations"
-run = "sqlc -f server/sqlc.yaml generate"
-
-[tasks.gen]
-description = "Run all code generators (OpenAPI + sqlc)"
-depends = ["gen:api", "gen:sqlc"]
-
-[tasks."up:deps"]
-description = "Start shared local infrastructure dependencies (PostgreSQL with pgvector)"
-run = "docker compose up -d"
-
-[tasks."down:deps"]
-description = "Stop shared local infrastructure dependencies (preserving volumes)"
-run = "docker compose down"
-
-# mise run dev starts only the native desktop. It does not start Postgres,
-# the Go server, or Docker. The full stack is mise run stack.
 [tasks.dev]
-description = "Start the native desktop"
 raw = true
 run = "bash scripts/dev.sh"
 
 [tasks.stack]
-description = "Start the Go server and the native desktop"
 raw = true
 run = "bash scripts/dev.sh stack"
 
+[tasks."up:deps"]
+run = "docker compose up -d"
+
+[tasks."down:deps"]
+run = "docker compose down"
+
+[tasks."gen:api"]
+dir = "server"
+sources = ["api/openapi.yaml", "api/oapi-codegen*.yaml"]
+outputs = ["pkg/protocol/types.gen.go", "internal/server/api.gen.go"]
+run = "go generate ./api"
+
+[tasks."gen:sqlc"]
+dir = "server"
+sources = ["sqlc.yaml", "migrations/**/*.sql", "internal/store/queries/**/*.sql"]
+outputs = ["internal/store/{pgdb,sqlitedb}/*.go"]
+run = "sqlc generate"
+
+[tasks.gen]
+depends = ["gen:api", "gen:sqlc"]
+
 [tasks."build:server"]
-description = "Build the Go server binary into server/bin/philo-server"
-run = 'go -C server build -trimpath -ldflags="-s -w" -o ./bin/philo-server ./cmd/philo-server'
+dir = "server"
+sources = ["go.mod", "go.sum", "{api,cmd,internal,migrations,pkg}/**/*"]
+outputs = ["bin/philo-server"]
+run = 'go build -trimpath -ldflags="-s -w" -o ./bin/philo-server ./cmd/philo-server'
 
 [tasks."build:desktop"]
-description = "Build the native desktop binary"
-run = "cargo build --manifest-path desktop/Cargo.toml"
+dir = "desktop"
+sources = ["Cargo.toml", "Cargo.lock", "src/**/*", "theme.json"]
+outputs = { auto = true }
+run = "cargo build"
 
 [tasks.build]
-description = "Build the Go server and the native desktop"
 depends = ["build:server", "build:desktop"]
 
-[tasks."check:go:lint"]
-description = "Run golangci-lint (including depguard layer boundaries)"
-dir = "server"
-sources = [
-  "go.mod",
-  "go.sum",
-  ".golangci.yml",
-  "api/**/*.go",
-  "cmd/**/*.go",
-  "e2e/**/*.go",
-  "internal/**/*.go",
-  "migrations/**/*.go",
-  "pkg/**/*.go",
-]
-outputs = { auto = true }
-run = "golangci-lint run"
-
-[tasks."check:go:sqlc"]
-description = "Verify sqlc zero-drift across PostgreSQL and SQLite targets"
-sources = [
-  "server/sqlc.yaml",
-  "server/migrations/**/*.sql",
-  "server/internal/store/queries/**/*.sql",
-  "server/internal/store/pgdb/**/*.go",
-  "server/internal/store/sqlitedb/**/*.go",
-]
-outputs = { auto = true }
-run = "sqlc -f server/sqlc.yaml diff"
-
-[tasks."check:go:test"]
-description = "Run Go unit tests (including OpenAPI zero-drift checks)"
-sources = [
-  "server/go.mod",
-  "server/go.sum",
-  "server/api/**/*",
-  "server/cmd/**/*",
-  "server/internal/**/*",
-  "server/migrations/**/*",
-  "server/pkg/**/*",
-]
-outputs = { auto = true }
-run = "CGO_ENABLED=0 go -C server test ./api/... ./cmd/... ./internal/... ./migrations/... ./pkg/..."
-
-[tasks."check:go"]
-description = "Verify Go lint/depguard, sqlc zero-drift, and unit tests in parallel"
-depends = ["check:go:lint", "check:go:sqlc", "check:go:test"]
-
-[tasks."check:desktop"]
-description = "Test the native desktop library"
-sources = [
-  "desktop/Cargo.toml",
-  "desktop/Cargo.lock",
-  "desktop/src/**/*",
-]
-outputs = { auto = true }
-run = "cargo test --manifest-path desktop/Cargo.toml --lib"
-
-[tasks.check]
-description = "Run all fast offline verification checks (Go + Desktop) in parallel"
-depends = ["check:go", "check:desktop"]
-
-[tasks.lint]
-description = "Run golangci-lint across server/"
-dir = "server"
-run = "golangci-lint run"
-
-[tasks."lint:fast"]
-description = "Run fast-only golangci-lint analyzers across server/"
-dir = "server"
-run = "golangci-lint run --fast-only"
-
-[tasks.fmt]
-description = "Format Go source files under server/ with golangci-lint"
+[tasks."fmt:server"]
 dir = "server"
 run = "golangci-lint fmt"
 
+[tasks."fmt:desktop"]
+dir = "desktop"
+run = "cargo fmt"
+
+[tasks.fmt]
+depends = ["fmt:server", "fmt:desktop"]
+
+[tasks."lint:server"]
+dir = "server"
+sources = ["go.mod", "go.sum", ".golangci.yml", "**/*.go"]
+outputs = { auto = true }
+run = "golangci-lint run"
+
+[tasks."lint:desktop"]
+dir = "desktop"
+sources = ["Cargo.toml", "Cargo.lock", "{src,tests}/**/*.rs", "theme.json"]
+outputs = { auto = true }
+run = "cargo clippy --all-targets"
+
+[tasks.lint]
+depends = ["lint:server", "lint:desktop"]
+
+[tasks."test:server"]
+dir = "server"
+sources = ["go.mod", "go.sum", "{api,cmd,internal,migrations,pkg}/**/*"]
+outputs = { auto = true }
+run = "CGO_ENABLED=0 go test ./api/... ./cmd/... ./internal/... ./migrations/... ./pkg/..."
+
+[tasks."test:desktop"]
+dir = "desktop"
+sources = ["Cargo.toml", "Cargo.lock", "src/**/*", "theme.json"]
+outputs = { auto = true }
+run = "cargo test --lib"
+
 [tasks.test]
-description = "Test the Go server and the desktop library"
-run = [
-  "CGO_ENABLED=0 go -C server test ./...",
-  "cargo test --manifest-path desktop/Cargo.toml --lib",
-]
+depends = ["test:server", "test:desktop"]
+
+[tasks."check:server:sqlc"]
+dir = "server"
+sources = ["sqlc.yaml", "migrations/**/*.sql", "internal/store/queries/**/*.sql", "internal/store/{pgdb,sqlitedb}/*.go"]
+outputs = { auto = true }
+run = "sqlc diff"
+
+[tasks."check:server"]
+depends = ["lint:server", "check:server:sqlc", "test:server"]
+
+[tasks."check:desktop"]
+depends = ["lint:desktop", "test:desktop"]
+
+[tasks.check]
+depends = ["check:server", "check:desktop"]
 
 [tasks.e2e]
-description = "Run the Pass^5 reliability evaluation suite"
 run = "bash scripts/verify-reliability.sh"

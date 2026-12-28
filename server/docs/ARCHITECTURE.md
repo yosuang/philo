@@ -75,7 +75,7 @@
 
 ```bash
 mise run gen            # 运行 OpenAPI (gen:api) 与 sqlc (gen:sqlc) 全部代码生成
-mise run check:go       # 并行运行 golangci-lint (含 depguard)、sqlc diff 与 Go 单测
+mise run check:server   # 并行运行 golangci-lint (含 depguard)、sqlc diff 与 Go 单测
 mise run check          # 并行运行 Go 与 Desktop 离线检查
 mise run e2e            # 运行 Pass^5 可靠性套件（20 次隔离试验）
 mise run build:server   # 编译 ./server/bin/philo-server

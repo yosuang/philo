@@ -48,7 +48,7 @@ See [.env.example](.env.example) for the complete list, including `*_FILE` secre
 
 ```bash
 mise run gen            # Regenerate OpenAPI models/routes and dual-engine sqlc code
-mise run check:go       # Run golangci-lint (depguard), sqlc diff, and unit tests
+mise run check:server   # Run golangci-lint (depguard), sqlc diff, and unit tests
 mise run e2e            # Run Pass^5 reliability suite (4 scenarios x 5 trials)
 CGO_ENABLED=0 go test -bench=. -benchmem ./internal/store
 ```
