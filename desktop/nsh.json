@@ -3,8 +3,49 @@
   "id": "com.example.philo",
   "version": "1.0.0",
   "build": 1,
-  "rust": ".",
-  "root": "App",
+  "minRuntime": "0.12.0",
+  "features": [
+    "websocket"
+  ],
   "theme": "theme.json",
-  "appearance": "system"
+  "appearance": "system",
+  "capabilities": {
+    "application": true,
+    "clipboard": true,
+    "windows": {
+      "kinds": [
+        "normal"
+      ],
+      "max": 2
+    },
+    "network": {
+      "hosts": [
+        "*"
+      ]
+    },
+    "process": {
+      "env": [
+        "PHILO_SERVER_URL",
+        "PHILO_ACTOR_TOKEN"
+      ]
+    },
+    "openUrl": {
+      "schemes": [
+        "https",
+        "http"
+      ]
+    }
+  },
+  "icon": {
+    "macos": "icons/icon.png",
+    "windows": "icons/icon.png",
+    "linux": "icons/icon.png",
+    "ios": "icons/icon.png",
+    "android": "icons/icon.png",
+    "web": "icons/icon.png"
+  },
+  "dependencies": {
+    "nsh-icon": "^0.2.6",
+    "nsh-icon-lucide": "^0.2.6"
+  }
 }

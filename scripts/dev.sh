@@ -61,7 +61,8 @@ check_native() {
       return 1
       ;;
   esac
-  command -v cargo >/dev/null 2>&1 || { printf '%s\n' "cargo is not on PATH." >&2; return 1; }
+  command -v nsh >/dev/null 2>&1 || { printf '%s\n' "nsh is not on PATH. Run: mise install" >&2; return 1; }
+  command -v cargo >/dev/null 2>&1 || { printf '%s\n' "cargo is not on PATH (needed by nsh-icon crates)." >&2; return 1; }
 }
 
 port_busy() {
@@ -123,7 +124,7 @@ resolve_auth() {
 check_native
 if [[ "$mode" == "dev" ]]; then
   exec env -u PHILO_AUTH_CREDENTIALS -u PHILO_DATABASE_URL -u PHILO_DATA_DIR \
-    cargo run --manifest-path "$root/desktop/Cargo.toml"
+    nsh dev "$root/desktop"
 fi
 
 command -v go >/dev/null 2>&1 || { printf '%s\n' "go is not on PATH." >&2; exit 1; }
@@ -173,7 +174,7 @@ done
 
 env -u PHILO_AUTH_CREDENTIALS -u PHILO_DATABASE_URL -u PHILO_DATA_DIR \
   PHILO_SERVER_URL="http://127.0.0.1:8080" PHILO_ACTOR_TOKEN="$auth_token" \
-  cargo run --manifest-path "$root/desktop/Cargo.toml" &
+  nsh dev "$root/desktop" &
 desktop_pid=$!
 auth_token=""
 wait "$desktop_pid"
